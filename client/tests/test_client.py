@@ -203,7 +203,7 @@ def test_cam_workflow(cam_token, cam_pose_id, mock_img):
     # One native crop per bbox, with its window, is accepted over HTTP
     response = cam_client.create_detection(
         mock_img,
-        [(0, 0, 1.0, 0.9, 0.5)],
+        [(0.1, 0.2, 0.3, 0.9, 0.5)],
         pose_id=cam_pose_id,
         native_crops=[mock_img],
         native_crop_windows=[(0, 0.1234567, 1 / 3, 1.0)],

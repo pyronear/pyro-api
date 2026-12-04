@@ -38,6 +38,9 @@ SCORES_PATTERN = rf"^\[({FLOAT_PATTERN}(,{FLOAT_PATTERN})*)?\]$"
 WINDOW_FLOAT_PATTERN = r"(0?\.[0-9]{1,6}|0|1)"
 WINDOW_PATTERN = rf"\({WINDOW_FLOAT_PATTERN},{WINDOW_FLOAT_PATTERN},{WINDOW_FLOAT_PATTERN},{WINDOW_FLOAT_PATTERN}\)"
 WINDOWS_PATTERN = rf"^\[({WINDOW_PATTERN}(,{WINDOW_PATTERN})*)?\]$"
+# A bbox may stick out of its window by this much: the bbox is rounded to 3 decimals and the window
+# to the pixel (0.0005 + 1 px, about 0.0013 on a 1280 px wide frame).
+WINDOW_BBOX_TOLERANCE = 0.002
 # 37 chars per window, plus the separating commas and the brackets
 MAX_WINDOWS_STR_LENGTH = settings.MAX_BOXES_PER_DETECTION * 38 + 1
 

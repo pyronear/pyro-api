@@ -58,6 +58,7 @@ from app.schemas.detections import (
     FLOAT_PATTERN,
     MAX_WINDOWS_STR_LENGTH,
     SCORES_PATTERN,
+    WINDOW_BBOX_TOLERANCE,
     WINDOW_PATTERN,
     WINDOWS_PATTERN,
     DetectionCreate,
@@ -675,6 +676,20 @@ async def create_detection(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail="xmin & ymin of a native crop window are expected to be respectively smaller than xmax & ymax",
         )
+    # A window that does not hold its bbox (wrong window, crops in another order) would misplace the
+    # labels at retraining without any error. `windows` is empty when no native crop is sent.
+    for box, window in zip(map(_parse_bbox, bbox_strings), windows, strict=False):
+        xmin, ymin, xmax, ymax = map(float, window)
+        if (
+            box[0] < xmin - WINDOW_BBOX_TOLERANCE
+            or box[1] < ymin - WINDOW_BBOX_TOLERANCE
+            or box[2] > xmax + WINDOW_BBOX_TOLERANCE
+            or box[3] > ymax + WINDOW_BBOX_TOLERANCE
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="A native crop window is expected to contain its bbox.",
+            )
     if any((native_crop.size or 0) > settings.MAX_NATIVE_CROP_BYTES for native_crop in native_crops):
         raise HTTPException(
             status_code=status.HTTP_413_CONTENT_TOO_LARGE,

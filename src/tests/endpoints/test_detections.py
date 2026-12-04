@@ -2839,7 +2839,7 @@ async def test_create_detection_stores_native_crop_per_bbox(
         data={
             "pose_id": 3,
             "bboxes": "[(0.6,0.6,0.7,0.7,0.6),(0.2,0.2,0.3,0.3,0.8)]",
-            "native_crop_windows": "[(0.483333,0.483333,0.816667,0.816667),(0.083333,0.083333,0.416667,0.416667)]",
+            "native_crop_windows": "[(0.483333,0.483333,0.816667,0.816667),(0.201,0.083333,0.416667,0.416667)]",
         },
         files=[
             ("file", ("frame.jpg", mock_img, "image/jpeg")),
@@ -2858,9 +2858,10 @@ async def test_create_detection_stores_native_crop_per_bbox(
     )
     dets = dets_res.all()
     # The first bbox maps to the first native crop and window, the second to the second.
+    # (the second bbox sticks out of its window by a rounding step, which is accepted)
     assert [det.native_crop_window for det in dets] == [
         "(0.483333,0.483333,0.816667,0.816667)",
-        "(0.083333,0.083333,0.416667,0.416667)",
+        "(0.201,0.083333,0.416667,0.416667)",
     ]
     keys = [str(det.native_crop_bucket_key) for det in dets]
     assert all(key.startswith(f"native_crop_{idx}_") for idx, key in enumerate(keys))
@@ -2888,6 +2889,18 @@ async def test_create_detection_stores_native_crop_per_bbox(
         (2, "[(0.4,0.1,0.4,0.4),(0.5,0.5,0.8,0.8)]", "xmin & ymin of a native crop window"),
         # Not relative coordinates
         (2, "[(0.1,0.1,1.4,0.4),(0.5,0.5,0.8,0.8)]", None),
+        # Windows in another order than the bboxes
+        (
+            2,
+            "[(0.083333,0.083333,0.416667,0.416667),(0.483333,0.483333,0.816667,0.816667)]",
+            "A native crop window is expected to contain its bbox.",
+        ),
+        # A bbox sticking out of its window by more than the rounding tolerance
+        (
+            2,
+            "[(0.603,0.483333,0.816667,0.816667),(0.083333,0.083333,0.416667,0.416667)]",
+            "A native crop window is expected to contain its bbox.",
+        ),
     ],
 )
 @pytest.mark.asyncio
@@ -2962,7 +2975,7 @@ async def test_create_detection_rejects_oversized_requests(
     data = {"pose_id": 3, "bboxes": bboxes}
     files = [("file", ("frame.jpg", mock_img, "image/jpeg"))]
     if native_crop_size is not None:
-        data["native_crop_windows"] = "[(0.1,0.1,0.4,0.4)]"
+        data["native_crop_windows"] = "[(0.5,0.5,0.8,0.8)]"
         files.append(("native_crop", ("native.jpg", bytes(native_crop_size), "image/jpeg")))
     response = await async_client.post(
         "/detections",

@@ -393,7 +393,8 @@ class Client:
             native_crops: optional list of regions of the camera frame at its native resolution (not
                 downscaled like `media`), one per bbox (must align with `bboxes`), of at most 1 MB each.
             native_crop_windows: position of each native crop in the full frame, as relative coordinates
-                in order xmin, ymin, xmax, ymax. Required with `native_crops`, one per native crop.
+                in order xmin, ymin, xmax, ymax. Required with `native_crops`, one per native crop. The API
+                rejects a window that does not contain its bbox.
 
         Returns:
             HTTP response
