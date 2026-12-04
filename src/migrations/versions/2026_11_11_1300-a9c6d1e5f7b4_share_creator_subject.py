@@ -1,7 +1,7 @@
 """Store share creators as token subjects, without requiring a local user.
 
 Revision ID: a9c6d1e5f7b4
-Revises: f8b5c0d4e6a3
+Revises: 94a223eae6ac
 Create Date: 2026-11-11 13:00:00.000000
 
 """
@@ -12,7 +12,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "a9c6d1e5f7b4"
-down_revision: Union[str, None] = "f8b5c0d4e6a3"
+down_revision: Union[str, None] = "94a223eae6ac"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 

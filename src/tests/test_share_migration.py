@@ -20,7 +20,7 @@ def _exercise_share_migration(connection: Connection) -> None:
     scripts = ScriptDirectory.from_config(config)
     old = scripts.get_revision("f8b5c0d4e6a3")
     new = scripts.get_revision("a9c6d1e5f7b4")
-    assert new.down_revision == old.revision
+    assert new.down_revision == "94a223eae6ac"
     assert scripts.get_heads() == [new.revision]
 
     metadata = MetaData()
