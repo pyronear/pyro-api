@@ -58,6 +58,7 @@ from app.schemas.detections import (
     FLOAT_PATTERN,
     MAX_WINDOWS_STR_LENGTH,
     SCORES_PATTERN,
+    WINDOW_BBOX_TOLERANCE,
     WINDOW_PATTERN,
     WINDOWS_PATTERN,
     DetectionCreate,
@@ -676,6 +677,20 @@ async def create_detection(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail="xmin & ymin of a native crop window are expected to be respectively smaller than xmax & ymax",
         )
+    # A window that does not hold its bbox (wrong window, crops in another order) would misplace the
+    # labels at retraining without any error. `windows` is empty when no native crop is sent.
+    for box, window in zip(map(_parse_bbox, bbox_strings), windows, strict=False):
+        xmin, ymin, xmax, ymax = map(float, window)
+        if (
+            box[0] < xmin - WINDOW_BBOX_TOLERANCE
+            or box[1] < ymin - WINDOW_BBOX_TOLERANCE
+            or box[2] > xmax + WINDOW_BBOX_TOLERANCE
+            or box[3] > ymax + WINDOW_BBOX_TOLERANCE
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="A native crop window is expected to contain its bbox.",
+            )
     if any((native_crop.size or 0) > settings.MAX_NATIVE_CROP_BYTES for native_crop in native_crops):
         raise HTTPException(
             status_code=status.HTTP_413_CONTENT_TOO_LARGE,
@@ -926,10 +941,15 @@ async def get_detection_url(
     if not token_payload.is_admin and token_payload.organization_id != camera.organization_id:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access forbidden.")
     bucket = s3_service.get_bucket(s3_service.resolve_bucket_name(camera.organization_id))
-    crop_url = (
-        bucket.get_public_url(detection.crop_bucket_key, verify_exists=False) if detection.crop_bucket_key else None
+    crop_url, native_crop_url = (
+        bucket.get_public_url(key, verify_exists=False) if key else None
+        for key in (detection.crop_bucket_key, detection.native_crop_bucket_key)
     )
-    return DetectionUrl(url=bucket.get_public_url(detection.bucket_key, verify_exists=False), crop_url=crop_url)
+    return DetectionUrl(
+        url=bucket.get_public_url(detection.bucket_key, verify_exists=False),
+        crop_url=crop_url,
+        native_crop_url=native_crop_url,
+    )
 
 
 @router.get("/", status_code=status.HTTP_200_OK, summary="Fetch a page of detections")
