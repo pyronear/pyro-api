@@ -2604,6 +2604,7 @@ async def test_get_detection_url_returns_crop_url(
     bucket.upload_file(crop_key, io.BytesIO(mock_img))
     try:
         detection.crop_bucket_key = crop_key
+        detection.native_crop_bucket_key = f"native_{crop_key}"
         detection_session.add(detection)
         await detection_session.commit()
 
@@ -2620,6 +2621,9 @@ async def test_get_detection_url_returns_crop_url(
         assert isinstance(body["crop_url"], str)
         assert body["crop_url"].startswith("http://")
         assert body["crop_url"] != body["url"]
+        # verify_exists=False: the native crop URL is presigned without the object
+        assert body["native_crop_url"].startswith("http://")
+        assert f"native_{crop_key}" in body["native_crop_url"]
     finally:
         bucket.delete_file(crop_key)
 
@@ -2635,6 +2639,7 @@ async def test_get_detection_url_crop_url_null_without_crop(async_client: AsyncC
     response = await async_client.get(f"/detections/{detection_id}/url", headers=auth)
     assert response.status_code == 200, response.text
     assert response.json()["crop_url"] is None
+    assert response.json()["native_crop_url"] is None
 
 
 @pytest.mark.asyncio

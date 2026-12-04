@@ -126,7 +126,7 @@ async def test_fetch_sequence_detections(
         assert response.json()["detail"] == status_detail
     if response.status_code // 100 == 2 and expected_result is not None:
         assert [
-            {k: v for k, v in det.items() if k not in {"url", "crop_url"}} for det in response.json()
+            {k: v for k, v in det.items() if k not in {"url", "crop_url", "native_crop_url"}} for det in response.json()
         ] == expected_result
         assert all(det["url"].startswith("http://") for det in response.json())
         assert all(det["crop_url"] is None for det in response.json())
@@ -1327,6 +1327,7 @@ async def test_fetch_sequence_detections_includes_crop_url(
     bucket.upload_file(crop_key, io.BytesIO(mock_img))
     try:
         detection.crop_bucket_key = crop_key
+        detection.native_crop_bucket_key = f"native_{crop_key}"
         detection_session.add(detection)
         await detection_session.commit()
 
@@ -1345,8 +1346,10 @@ async def test_fetch_sequence_detections_includes_crop_url(
         assert isinstance(enriched["crop_url"], str)
         assert enriched["crop_url"].startswith("http://")
         assert enriched["crop_url"] != enriched["url"]
+        assert f"native_{crop_key}" in enriched["native_crop_url"]
         other = [det for det in payload if det["id"] != detection.id]
         assert all(det["crop_url"] is None for det in other)
+        assert all(det["native_crop_url"] is None for det in other)
     finally:
         bucket.delete_file(crop_key)
 
