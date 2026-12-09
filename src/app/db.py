@@ -8,8 +8,8 @@ import logging
 from collections.abc import AsyncGenerator
 from typing import Any
 
-from sqlalchemy.ext.asyncio import async_sessionmaker  # ty: ignore[unresolved-import]
-from sqlalchemy.ext.asyncio.engine import AsyncEngine  # ty: ignore[unresolved-import]
+from sqlalchemy.ext.asyncio import async_sessionmaker  # ty: ignore[import-not-found]
+from sqlalchemy.ext.asyncio.engine import AsyncEngine  # ty: ignore[import-not-found]
 from sqlmodel import create_engine, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 

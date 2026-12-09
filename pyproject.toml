@@ -158,7 +158,7 @@ known-third-party = ["fastapi"]
 "**/__init__.py" = ["unsorted-imports", "unused-import", "missing-copyright-notice"]
 "scripts/**.py" = ["D", "print", "assert", "ANN", "assert-with-print-message"]
 ".github/**.py" = ["D", "print", "ANN"]
-"src/tests/**.py" = ["undocumented-public-function", "missing-copyright-notice", "assert", "print", "missing-type-function-argument", "missing-return-type-undocumented-public-function", "missing-return-type-private-function", "unused-function-argument", "assert-with-print-message"]
+"src/tests/**.py" = ["undocumented-public-function", "missing-copyright-notice", "assert", "print", "missing-type-function-argument", "missing-return-type-public-function", "missing-return-type-private-function", "unused-function-argument", "assert-with-print-message"]
 "src/app/api/api_v1/endpoints/camera_proxy.py" = ["any-type"]
 "src/migrations/versions/**.py" = ["missing-copyright-notice"]
 "src/migrations/**.py" = ["ANN"]
@@ -179,4 +179,4 @@ python-platform = "linux"
 root = ["src", "client"]
 
 [tool.ty.rules]
-unresolved-import = "warn"
+import-not-found = "warn"
