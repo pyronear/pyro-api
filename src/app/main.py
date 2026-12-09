@@ -216,7 +216,7 @@ def custom_openapi():
     return app.openapi_schema
 
 
-app.openapi = custom_openapi  # ty: ignore[invalid-assignment]
+app.openapi = custom_openapi
 if settings.PROMETHEUS_ENABLED:
     Instrumentator(
         excluded_handlers=["/metrics", "/docs", ".*openapi.json"],
