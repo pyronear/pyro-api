@@ -180,7 +180,7 @@ async def fetch_sequence_detections(
     ),
     with_crop: bool = Query(
         False,
-        description="If true, presign and include crop_url for detections that have a crop. Defaults to false to skip the extra S3 head requests when crops are not needed.",
+        description="If true, presign and include crop_url and native_crop_url for detections that have them. Defaults to false to skip the extra presigning when crops are not needed.",
     ),
     cameras: CameraCRUD = Depends(get_camera_crud),
     detections: DetectionCRUD = Depends(get_detection_crud),
@@ -206,6 +206,11 @@ async def fetch_sequence_detections(
             crop_url=(
                 bucket.get_public_url(elt.crop_bucket_key, verify_exists=False)
                 if with_crop and elt.crop_bucket_key
+                else None
+            ),
+            native_crop_url=(
+                bucket.get_public_url(elt.native_crop_bucket_key, verify_exists=False)
+                if with_crop and elt.native_crop_bucket_key
                 else None
             ),
         )

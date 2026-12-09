@@ -33,6 +33,16 @@ BOX_PATTERN = rf"\({FLOAT_PATTERN},{FLOAT_PATTERN},{FLOAT_PATTERN},{FLOAT_PATTER
 BOXES_PATTERN = rf"^\[({BOX_PATTERN}(,{BOX_PATTERN})*)?\]$"
 # Temporal-model scores computed on the device, one per bbox in the same order.
 SCORES_PATTERN = rf"^\[({FLOAT_PATTERN}(,{FLOAT_PATTERN})*)?\]$"
+# Position of each native crop in the full frame (xmin, ymin, xmax, ymax), one per bbox in the same
+# order. Up to 6 decimals: 3 would be about 4 px on a 4K frame, too coarse to map labels to the crop.
+WINDOW_FLOAT_PATTERN = r"(0?\.[0-9]{1,6}|0|1)"
+WINDOW_PATTERN = rf"\({WINDOW_FLOAT_PATTERN},{WINDOW_FLOAT_PATTERN},{WINDOW_FLOAT_PATTERN},{WINDOW_FLOAT_PATTERN}\)"
+WINDOWS_PATTERN = rf"^\[({WINDOW_PATTERN}(,{WINDOW_PATTERN})*)?\]$"
+# A bbox may stick out of its window by this much: the bbox is rounded to 3 decimals and the window
+# to the pixel (0.0005 + 1 px, about 0.0013 on a 1280 px wide frame).
+WINDOW_BBOX_TOLERANCE = 0.002
+# 37 chars per window, plus the separating commas and the brackets
+MAX_WINDOWS_STR_LENGTH = settings.MAX_BOXES_PER_DETECTION * 38 + 1
 
 # Stored bbox of a continuity detection: a frame attached to a sequence with no detection on it.
 EMPTY_BBOXES = "[]"
@@ -43,6 +53,8 @@ class DetectionCreate(BaseModel):
     pose_id: int = Field(..., gt=0)
     bucket_key: str
     crop_bucket_key: Optional[str] = None
+    native_crop_bucket_key: Optional[str] = None
+    native_crop_window: Optional[str] = None
     bbox: str = Field(
         ...,
         min_length=2,
@@ -62,6 +74,9 @@ class DetectionCreate(BaseModel):
 class DetectionUrl(BaseModel):
     url: str = Field(..., description="temporary URL to access the media content")
     crop_url: Optional[str] = Field(None, description="temporary URL to access the cropped media content, if any")
+    native_crop_url: Optional[str] = Field(
+        None, description="temporary URL to access the native resolution crop, if any"
+    )
 
 
 class DetectionRead(Detection):
@@ -71,6 +86,9 @@ class DetectionRead(Detection):
 class DetectionWithUrl(Detection):
     url: str = Field(..., description="temporary URL to access the media content")
     crop_url: Optional[str] = Field(None, description="temporary URL to access the cropped media content, if any")
+    native_crop_url: Optional[str] = Field(
+        None, description="temporary URL to access the native resolution crop, if any"
+    )
 
 
 class DetectionSequence(BaseModel):
