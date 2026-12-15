@@ -13,7 +13,7 @@ from app.crud.crud_pose import PoseCRUD
 from app.models import Camera, Pose, Role, UserRole
 from app.schemas.login import TokenPayload
 from app.schemas.occlusion_masks import OcclusionMaskRead
-from app.schemas.poses import PoseCreate, PoseImage, PoseRead, PoseUpdate
+from app.schemas.poses import PoseCreate, PoseImage, PoseRead, PoseReferenceImage, PoseUpdate
 from app.services.images import delete_unreferenced_image
 from app.services.storage import s3_service, upload_file
 from app.services.telemetry import telemetry_client
@@ -145,6 +145,34 @@ async def update_pose_image(
         await delete_unreferenced_image(camera.organization_id, previous_image, cameras, poses, detections)
 
     return updated
+
+
+@router.patch(
+    "/{pose_id}/reference_image",
+    status_code=status.HTTP_200_OK,
+    summary="Replace the reference image of a pose, e.g. when it is calibrated",
+)
+async def update_pose_reference_image(
+    pose_id: int = Path(..., gt=0),
+    file: UploadFile = File(..., alias="file"),
+    poses: PoseCRUD = Depends(get_pose_crud),
+    cameras: CameraCRUD = Depends(get_camera_crud),
+    detections: DetectionCRUD = Depends(get_detection_crud),
+    token_payload: TokenPayload = Security(get_jwt, scopes=[UserRole.ADMIN, UserRole.AGENT]),
+) -> PoseRead:
+    telemetry_client.capture(token_payload.sub, event="poses-update-reference-image", properties={"pose_id": pose_id})
+    pose = cast(Pose, await poses.get(pose_id, strict=True))
+    camera = cast(Camera, await cameras.get(pose.camera_id, strict=True))
+    if token_payload.organization_id != camera.organization_id and not token_payload.is_admin:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access forbidden.")
+
+    # Read before the update, which mutates the same instance
+    previous_reference = pose.reference_image
+    bucket_key = await upload_file(file, camera.organization_id, pose.camera_id)
+    updated = await poses.update(pose_id, PoseReferenceImage(reference_image=bucket_key))
+    if isinstance(previous_reference, str):
+        await delete_unreferenced_image(camera.organization_id, previous_reference, cameras, poses, detections)
+    return pose_read(updated, camera.organization_id)
 
 
 @router.delete("/{pose_id}", status_code=status.HTTP_200_OK, summary="Delete a pose")

@@ -176,6 +176,16 @@ def test_update_pose_image_camera(cam_token, cam_pose_id, mock_img):
     assert response.json()["image"] != ""
 
 
+def test_update_pose_reference_image(cam_token, cam_pose_id, mock_img):
+    admin_client = Client(pytest.admin_token, "http://localhost:5050", timeout=10)
+    response = admin_client.update_pose_reference_image(cam_pose_id, mock_img)
+    assert response.status_code == 200, response.__dict__
+    assert isinstance(response.json()["reference_image"], str)
+    assert "http" in response.json()["reference_image_url"]
+    cam_client = Client(cam_token, "http://localhost:5050", timeout=10)
+    assert cam_client.update_pose_reference_image(cam_pose_id, mock_img).status_code == 403
+
+
 @pytest.fixture(scope="session")
 def test_cam_workflow(cam_token, cam_pose_id, mock_img):
     cam_client = Client(cam_token, "http://localhost:5050", timeout=10)

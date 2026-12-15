@@ -736,3 +736,54 @@ async def test_pose_keeps_its_first_image_as_reference(
     assert listed[1]["reference_image"] == reference
     assert "http" in listed[1]["reference_image_url"]
     assert listed[1]["image_url"] is None
+
+
+@pytest.mark.parametrize(
+    ("auth_type", "auth_idx", "status_code"),
+    [
+        ("user", 0, 200),  # Admin
+        ("user", 1, 200),  # Agent of the organization
+        ("user", 2, 403),  # User from another organization
+        ("camera", 0, 403),  # The camera cannot set its own reference
+    ],
+)
+@pytest.mark.asyncio
+async def test_update_pose_reference_image(
+    async_client: AsyncClient,
+    camera_session: AsyncSession,
+    pose_session: AsyncSession,
+    mock_img: bytes,
+    auth_type: str,
+    auth_idx: int,
+    status_code: int,
+):
+    """A calibration replaces the reference image; the daily pose image upload keeps it"""
+    cam = pytest.camera_table[0]
+    cam_auth = pytest.get_token(cam["id"], ["camera"], cam["organization_id"])
+    first = await async_client.patch(
+        "/poses/1/image", files={"file": ("a.jpg", mock_img, "image/jpeg")}, headers=cam_auth
+    )
+    old_reference = first.json()["reference_image"]
+
+    if auth_type == "camera":
+        auth = cam_auth
+    else:
+        user = pytest.user_table[auth_idx]
+        auth = pytest.get_token(user["id"], user["role"].split(), user["organization_id"])
+    response = await async_client.patch(
+        "/poses/1/reference_image", files={"file": ("ref.jpg", mock_img + b"ref", "image/jpeg")}, headers=auth
+    )
+    assert response.status_code == status_code, response.text
+    if status_code != 200:
+        return
+    reference = response.json()["reference_image"]
+    assert reference != old_reference
+    assert "http" in response.json()["reference_image_url"]
+    assert _stored(cam["organization_id"], reference)
+    # The old reference is still the pose image: kept until the next daily upload replaces it
+    assert _stored(cam["organization_id"], old_reference)
+    daily = await async_client.patch(
+        "/poses/1/image", files={"file": ("b.jpg", mock_img + b"next", "image/jpeg")}, headers=cam_auth
+    )
+    assert daily.json()["reference_image"] == reference
+    assert not _stored(cam["organization_id"], old_reference)

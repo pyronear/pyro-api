@@ -28,6 +28,7 @@ class ClientRoute(str, Enum):
     POSES_CREATE = "poses/"
     POSES_BY_ID = "poses/{pose_id}"
     POSES_IMAGE = "poses/{pose_id}/image"
+    POSES_REFERENCE_IMAGE = "poses/{pose_id}/reference_image"
     POSES_MASKS_BY_ID = "poses/{pose_id}/occlusion_masks"
     # OCCLUSION MASKS
     OCCLUSION_MASKS_CREATE = "occlusion_masks"
@@ -263,6 +264,28 @@ class Client:
         """
         return requests.patch(
             urljoin(self._route_prefix, ClientRoute.POSES_IMAGE.format(pose_id=pose_id)),
+            headers=self.headers,
+            files={"file": ("image.jpg", media, "image/jpeg")},
+            timeout=self.timeout,
+        )
+
+    def update_pose_reference_image(self, pose_id: int, media: bytes) -> Response:
+        """Replace the reference image of a pose, from which the device measures how much the camera moved
+
+        >>> from pyroclient import Client
+        >>> api_client = Client("MY_USER_TOKEN")
+        >>> with open("path/to/my/file.ext", "rb") as f: data = f.read()
+        >>> response = api_client.update_pose_reference_image(pose_id=1, media=data)
+
+        Args:
+            pose_id: ID of the pose
+            media: byte data of the image
+
+        Returns:
+            HTTP response containing the updated pose info
+        """
+        return requests.patch(
+            urljoin(self._route_prefix, ClientRoute.POSES_REFERENCE_IMAGE.format(pose_id=pose_id)),
             headers=self.headers,
             files={"file": ("image.jpg", media, "image/jpeg")},
             timeout=self.timeout,

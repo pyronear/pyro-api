@@ -12,6 +12,7 @@ __all__ = [
     "PoseImage",
     "PoseRead",
     "PoseReadWithoutImgInfo",
+    "PoseReferenceImage",
     "PoseUpdate",
 ]
 
@@ -35,6 +36,10 @@ class PoseUpdate(BaseModel):
 class PoseImage(BaseModel):
     image: str
     reference_image: Optional[str] = None
+
+
+class PoseReferenceImage(BaseModel):
+    reference_image: str
 
 
 class PoseReadWithoutImgInfo(PoseBase):
