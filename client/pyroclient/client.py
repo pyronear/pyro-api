@@ -368,6 +368,7 @@ class Client:
         temporal_model_scores: List[float] | None = None,
         native_crops: List[bytes] | None = None,
         native_crop_windows: List[Tuple[float, float, float, float]] | None = None,
+        shift: Tuple[float, float, float] | None = None,
     ) -> Response:
         """Notify the detection of a wildfire on the picture taken by a camera.
 
@@ -395,6 +396,9 @@ class Client:
             native_crop_windows: position of each native crop in the full frame, as relative coordinates
                 in order xmin, ymin, xmax, ymax. Required with `native_crops`, one per native crop. The API
                 rejects a window that does not contain its bbox.
+            shift: optional camera shift measured on the device, as (dx, dy, score): offset of the frame from
+                the image the occlusion masks of the pose were drawn on, relative to the frame width and
+                height, and the registration score.
 
         Returns:
             HTTP response
@@ -419,12 +423,16 @@ class Client:
             # NaN passes both comparisons, so check finiteness explicitly
             if any(not math.isfinite(score) or score > 1 or score < 0 for score in temporal_model_scores):
                 raise ValueError("temporal_model_scores are expected to be probabilities")
+        if shift is not None and (len(shift) != 3 or not all(math.isfinite(v) and -1 <= v <= 1 for v in shift)):
+            raise ValueError("shift is expected to be (dx, dy, score) with finite values in [-1, 1]")
         data: Dict[str, str] = {
             "bboxes": _dump_bbox_to_json(bboxes),
         }
         data["pose_id"] = str(pose_id)
         if recorded_at is not None:
             data["recorded_at"] = recorded_at
+        if shift is not None:
+            data.update(zip(("shift_x", "shift_y", "shift_score"), (f"{v:.6f}" for v in shift), strict=True))
         if temporal_model_scores is not None:
             data["temporal_model_scores"] = f"[{','.join(_to_str(score) for score in temporal_model_scores)}]"
         # Use a list of tuples (not a dict) so the repeated "crop" key is preserved per bbox.
