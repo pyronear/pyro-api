@@ -84,7 +84,9 @@ async def create_mask(
         properties={"pose_id": payload.pose_id},
     )
 
-    # The mask is drawn on the current pose image: keep it, the daily pose image upload replaces it
+    # The mask is drawn on the current pose image: keep it, the daily pose image upload replaces it.
+    # Locked so that a concurrent replacement either sees this mask or happens first.
+    pose = await poses.lock(pose.id)
     db_obj = await masks.create(OcclusionMaskCreateWithImage(**payload.model_dump(), image=pose.image))
     return mask_read(db_obj, camera.organization_id)
 
@@ -155,7 +157,8 @@ async def update_mask(
 
     # Read before the update, which mutates the same instance
     previous_image = mask.image
-    # A redrawn mask is drawn on the current pose image
+    # A redrawn mask is drawn on the current pose image (locked, as on creation)
+    pose = await poses.lock(pose.id)
     db_obj = await masks.update(mask_id, OcclusionMaskUpdateWithImage(mask=payload.mask, image=pose.image))
     if isinstance(previous_image, str) and previous_image != db_obj.image:
         await delete_unreferenced_image(camera.organization_id, previous_image, cameras, poses, detections, masks)

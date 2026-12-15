@@ -122,10 +122,11 @@ async def update_pose_image(
     elif token_payload.organization_id != camera.organization_id and not token_payload.is_admin:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access forbidden.")
 
-    # Read before the update, which mutates the same instance
-    previous_image = pose.image
     # Upload the file using the camera_id (poses belong to cameras)
     bucket_key = await upload_file(file, camera.organization_id, pose.camera_id)
+    # Read before the update, which mutates the same instance. Locked: a mask saved meanwhile keeps the
+    # previous image, and the cleanup below must see it.
+    previous_image = (await poses.lock(pose_id)).image
 
     # Update the DB entry
     updated = await poses.update(pose_id, PoseImage(image=bucket_key))

@@ -623,7 +623,8 @@ async def create_detection(
         le=1,
         description=(
             "camera shift measured on the device: horizontal offset of the frame from the image the occlusion "
-            "masks of the pose were drawn on, relative to the frame width. Given with shift_y and shift_score."
+            "masks of the pose were drawn on, relative to the frame width. Given with shift_y and shift_score. "
+            "Stored on the detections of the boxes, not on continuity rows."
         ),
     ),
     shift_y: Optional[float] = Form(
