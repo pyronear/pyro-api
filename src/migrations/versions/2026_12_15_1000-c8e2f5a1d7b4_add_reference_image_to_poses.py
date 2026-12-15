@@ -21,6 +21,8 @@ depends_on: Union[str, Sequence[str], None] = None
 
 def upgrade() -> None:
     op.add_column("poses", sa.Column("reference_image", sqlmodel.sql.sqltypes.AutoString(), nullable=True))
+    # The current pose image is the one masks were last drawn against: it starts as the reference
+    op.execute("UPDATE poses SET reference_image = image WHERE image IS NOT NULL")
 
 
 def downgrade() -> None:

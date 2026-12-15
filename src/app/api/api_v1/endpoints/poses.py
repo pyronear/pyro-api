@@ -23,11 +23,13 @@ router = APIRouter()
 
 def pose_read(pose: Pose, organization_id: int, *, with_image_url: bool = True) -> PoseRead:
     """Read schema of a pose, with URLs to its stored images"""
-    bucket = s3_service.get_bucket(s3_service.resolve_bucket_name(organization_id))
-    image_url = bucket.get_public_url(pose.image) if with_image_url and pose.image is not None else None
-    reference_image_url = (
-        bucket.get_public_url(pose.reference_image, verify_exists=False) if pose.reference_image is not None else None
-    )
+    image_url = reference_image_url = None
+    if (with_image_url and pose.image is not None) or pose.reference_image is not None:
+        bucket = s3_service.get_bucket(s3_service.resolve_bucket_name(organization_id))
+        if with_image_url and pose.image is not None:
+            image_url = bucket.get_public_url(pose.image)
+        if pose.reference_image is not None:
+            reference_image_url = bucket.get_public_url(pose.reference_image, verify_exists=False)
     return PoseRead(**pose.model_dump(), image_url=image_url, reference_image_url=reference_image_url)
 
 
