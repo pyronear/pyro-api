@@ -1305,6 +1305,9 @@ async def test_create_detection_sequence_flow_direct(detection_session: AsyncSes
         crop_files=None,
         native_crop_files=None,
         native_crop_windows=None,
+        shift_x=None,
+        shift_y=None,
+        shift_score=None,
         detections=detections,
         sequences=sequences,
         cameras=cameras,
@@ -1343,6 +1346,9 @@ async def test_create_detection_sequence_flow_direct(detection_session: AsyncSes
         crop_files=None,
         native_crop_files=None,
         native_crop_windows=None,
+        shift_x=None,
+        shift_y=None,
+        shift_score=None,
         detections=detections,
         sequences=sequences,
         cameras=cameras,
@@ -2986,3 +2992,60 @@ async def test_create_detection_rejects_oversized_requests(
     assert response.status_code == status_code, response.text
     assert response.json()["detail"] == detail
     assert upload_calls == []
+
+
+@pytest.mark.asyncio
+async def test_create_detection_stores_camera_shift(
+    async_client: AsyncClient, detection_session: AsyncSession, mock_img: bytes
+):
+    """The camera shift measured on the device is stored on every detection of the frame."""
+    auth = pytest.get_token(
+        pytest.camera_table[0]["id"],
+        ["camera"],
+        pytest.camera_table[0]["organization_id"],
+    )
+    response = await async_client.post(
+        "/detections",
+        data={
+            "pose_id": pytest.pose_table[0]["id"],
+            "bboxes": "[(0.1,0.1,0.2,0.2,0.9),(0.6,0.6,0.7,0.7,0.8)]",
+            "shift_x": "0.0125",
+            "shift_y": "-0.004",
+            "shift_score": "0.83",
+        },
+        files={"file": ("logo.png", mock_img, "image/png")},
+        headers=auth,
+    )
+    assert response.status_code == 201, response.text
+    res = await detection_session.exec(select(Detection).where(Detection.bucket_key == response.json()["bucket_key"]))
+    rows = res.all()
+    assert len(rows) == 2
+    assert all((row.shift_x, row.shift_y, row.shift_score) == (0.0125, -0.004, 0.83) for row in rows)
+
+
+@pytest.mark.parametrize(
+    "shift",
+    [
+        {"shift_x": "0.01"},
+        {"shift_x": "0.01", "shift_y": "0.01"},
+        {"shift_x": "1.5", "shift_y": "0", "shift_score": "0.9"},
+        {"shift_x": "nan", "shift_y": "0", "shift_score": "0.9"},
+    ],
+)
+@pytest.mark.asyncio
+async def test_create_detection_rejects_invalid_camera_shift(
+    async_client: AsyncClient, mock_img: bytes, shift: Dict[str, str]
+):
+    """A partial or out-of-range shift is a 422."""
+    auth = pytest.get_token(
+        pytest.camera_table[0]["id"],
+        ["camera"],
+        pytest.camera_table[0]["organization_id"],
+    )
+    response = await async_client.post(
+        "/detections",
+        data={"pose_id": pytest.pose_table[0]["id"], "bboxes": "[(0.1,0.1,0.2,0.2,0.9)]", **shift},
+        files={"file": ("logo.png", mock_img, "image/png")},
+        headers=auth,
+    )
+    assert response.status_code == 422, response.text

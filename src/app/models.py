@@ -118,6 +118,11 @@ class Detection(SQLModel, table=True):
         nullable=False,
         description="UTC timestamp of when the image was captured on-device. Defaults to created_at when unknown.",
     )
+    # Camera shift measured on the device: offset of the frame from the image the occlusion masks of the
+    # pose were drawn on, relative to the frame width and height, and the registration score. All or none.
+    shift_x: Union[float, None] = Field(default=None, nullable=True)
+    shift_y: Union[float, None] = Field(default=None, nullable=True)
+    shift_score: Union[float, None] = Field(default=None, nullable=True)
 
 
 # sequences.validation_status values — the single source of truth (enforced by a DB CHECK

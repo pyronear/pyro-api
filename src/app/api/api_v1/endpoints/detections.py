@@ -617,6 +617,21 @@ async def create_detection(
         ),
         json_schema_extra={"examples": ["[(0.25,0.3,0.583333,0.633333)]"]},
     ),
+    shift_x: Optional[float] = Form(
+        None,
+        ge=-1,
+        le=1,
+        description=(
+            "camera shift measured on the device: horizontal offset of the frame from the image the occlusion "
+            "masks of the pose were drawn on, relative to the frame width. Given with shift_y and shift_score."
+        ),
+    ),
+    shift_y: Optional[float] = Form(
+        None, ge=-1, le=1, description="vertical offset of the camera shift, relative to the frame height"
+    ),
+    shift_score: Optional[float] = Form(
+        None, ge=-1, le=1, description="registration score of the camera shift (correlation, not a probability)"
+    ),
     file: UploadFile = File(..., alias="file"),
     crop_files: Optional[List[UploadFile]] = File(None, alias="crop"),
     native_crop_files: Optional[List[UploadFile]] = File(
@@ -707,6 +722,13 @@ async def create_detection(
                 detail="Number of temporal model scores must match the number of bboxes.",
             )
 
+    shift = (shift_x, shift_y, shift_score)
+    if None in shift and any(value is not None for value in shift):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="shift_x, shift_y and shift_score must be given together.",
+        )
+
     # The engine may report when the image was actually captured; fall back to now when it doesn't.
     # This is the event time the platform displays, and it sets the sequence's started_at; liveness
     # gates (last_seen_at, continuity) still key on created_at, the monotonic server clock. Aware
@@ -770,6 +792,9 @@ async def create_detection(
                 bbox=single_bboxes,
                 others_bboxes=others_bboxes,
                 recorded_at=effective_recorded_at,
+                shift_x=shift_x,
+                shift_y=shift_y,
+                shift_score=shift_score,
             ),
             commit=False,
         )

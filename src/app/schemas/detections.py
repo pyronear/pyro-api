@@ -69,6 +69,9 @@ class DetectionCreate(BaseModel):
     recorded_at: Optional[datetime] = Field(
         None, description="UTC timestamp of when the image was captured on-device. Defaults to server now if omitted."
     )
+    shift_x: Optional[float] = None
+    shift_y: Optional[float] = None
+    shift_score: Optional[float] = None
 
 
 class DetectionUrl(BaseModel):
