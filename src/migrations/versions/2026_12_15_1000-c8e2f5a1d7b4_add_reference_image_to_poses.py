@@ -1,4 +1,4 @@
-"""Add the pose image a mask was drawn on to occlusion masks
+"""Add the reference image of a pose
 
 Revision ID: c8e2f5a1d7b4
 Revises: b7d1e4a2c9f6
@@ -20,8 +20,8 @@ depends_on: Union[str, Sequence[str], None] = None
 
 
 def upgrade() -> None:
-    op.add_column("occlusion_masks", sa.Column("image", sqlmodel.sql.sqltypes.AutoString(), nullable=True))
+    op.add_column("poses", sa.Column("reference_image", sqlmodel.sql.sqltypes.AutoString(), nullable=True))
 
 
 def downgrade() -> None:
-    op.drop_column("occlusion_masks", "image")
+    op.drop_column("poses", "reference_image")

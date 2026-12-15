@@ -153,6 +153,8 @@ async def test_create_pose_camera_scope(
                 "active": True,
                 "image": None,
                 "image_url": None,
+                "reference_image": None,
+                "reference_image_url": None,
             },
         ),
         (
@@ -168,6 +170,8 @@ async def test_create_pose_camera_scope(
                 "active": True,
                 "image": None,
                 "image_url": None,
+                "reference_image": None,
+                "reference_image_url": None,
             },
         ),
     ],
@@ -223,6 +227,8 @@ async def test_get_pose(
                 "active": True,
                 "image": None,
                 "image_url": None,
+                "reference_image": None,
+                "reference_image_url": None,
             },
         ),
         (
@@ -239,6 +245,8 @@ async def test_get_pose(
                 "active": True,
                 "image": None,
                 "image_url": None,
+                "reference_image": None,
+                "reference_image_url": None,
             },
         ),
     ],
@@ -617,15 +625,17 @@ async def test_update_pose_image_deletes_previous_image(
     cam = pytest.camera_table[0]
     auth = pytest.get_token(cam["id"], ["camera"], cam["organization_id"])
     keys = []
-    for payload in (mock_img, mock_img + b"next"):
+    for payload in (mock_img, mock_img + b"next", mock_img + b"last"):
         response = await async_client.patch(
             "/poses/1/image", files={"file": ("image.jpg", payload, "image/jpeg")}, headers=auth
         )
         assert response.status_code == 200
         keys.append(response.json()["image"])
-    assert keys[0] != keys[1]
-    assert not _stored(cam["organization_id"], keys[0])
-    assert _stored(cam["organization_id"], keys[1])
+    assert len(set(keys)) == 3
+    # The first image is the reference of the pose: kept
+    assert _stored(cam["organization_id"], keys[0])
+    assert not _stored(cam["organization_id"], keys[1])
+    assert _stored(cam["organization_id"], keys[2])
 
 
 @pytest.mark.asyncio
@@ -662,6 +672,11 @@ async def test_camera_image_update_keeps_pose_image(
     """The engine sends one frame as last image then as daily pose image: the next last image keeps the pose image"""
     cam = pytest.camera_table[0]
     auth = pytest.get_token(cam["id"], ["camera"], cam["organization_id"])
+    # A first pose image, kept as the reference of the pose
+    response = await async_client.patch(
+        "/poses/1/image", files={"file": ("first.jpg", mock_img + b"first", "image/jpeg")}, headers=auth
+    )
+    assert response.status_code == 200
     with patch(FROZEN_CLOCK, return_value=FROZEN_NOW):
         response = await async_client.patch(
             "/cameras/image", files={"file": ("frame.jpg", mock_img, "image/jpeg")}, headers=auth
@@ -683,3 +698,41 @@ async def test_camera_image_update_keeps_pose_image(
     )
     assert response.status_code == 200
     assert not _stored(cam["organization_id"], pose_key)
+
+
+@pytest.mark.asyncio
+async def test_pose_keeps_its_first_image_as_reference(
+    async_client: AsyncClient,
+    camera_session: AsyncSession,
+    pose_session: AsyncSession,
+    mock_img: bytes,
+):
+    """The first image received stays the reference of the pose: later uploads replace the image only"""
+    cam = pytest.camera_table[0]
+    cam_auth = pytest.get_token(cam["id"], ["camera"], cam["organization_id"])
+    admin = pytest.user_table[0]
+    auth = pytest.get_token(admin["id"], admin["role"].split(), admin["organization_id"])
+
+    first = await async_client.patch(
+        "/poses/1/image", files={"file": ("a.png", mock_img, "image/png")}, headers=cam_auth
+    )
+    assert first.status_code == 200, first.text
+    reference = first.json()["image"]
+    assert first.json()["reference_image"] == reference
+
+    second = await async_client.patch(
+        "/poses/1/image", files={"file": ("b.png", mock_img + b"next", "image/png")}, headers=cam_auth
+    )
+    assert second.status_code == 200, second.text
+    assert second.json()["image"] != reference
+    assert second.json()["reference_image"] == reference
+    # The replaced image is still the reference: not deleted
+    assert _stored(cam["organization_id"], reference)
+
+    pose = (await async_client.get("/poses/1", headers=auth)).json()
+    assert pose["reference_image"] == reference
+    assert "http" in pose["reference_image_url"]
+    listed = {p["id"]: p for p in (await async_client.get("/poses", headers=cam_auth)).json()}
+    assert listed[1]["reference_image"] == reference
+    assert "http" in listed[1]["reference_image_url"]
+    assert listed[1]["image_url"] is None

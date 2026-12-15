@@ -34,6 +34,7 @@ class PoseUpdate(BaseModel):
 
 class PoseImage(BaseModel):
     image: str
+    reference_image: Optional[str] = None
 
 
 class PoseReadWithoutImgInfo(PoseBase):
@@ -46,3 +47,7 @@ class PoseRead(PoseBase):
     camera_id: int
     image: str | None
     image_url: str | None = Field(None, description="URL of the image of the pose")
+    reference_image: str | None = Field(None, description="bucket key of the first image received for the pose")
+    reference_image_url: str | None = Field(
+        None, description="URL of the reference image, from which the device measures how much the camera moved"
+    )

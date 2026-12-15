@@ -74,6 +74,9 @@ class Pose(SQLModel, table=True):
     patrol_id: int | None = Field(default=None, max_length=100)
     active: bool = Field(default=True, nullable=False)
     image: Union[str, None] = None
+    # First pose image received, kept when the engine replaces the pose image daily: the device measures
+    # how much the camera moved from it
+    reference_image: Union[str, None] = None
 
 
 class OcclusionMask(SQLModel, table=True):
@@ -81,9 +84,6 @@ class OcclusionMask(SQLModel, table=True):
     id: int = Field(default=None, primary_key=True)
     pose_id: int = Field(..., foreign_key="poses.id", ondelete="CASCADE", nullable=False)
     mask: str = Field(..., min_length=2, max_length=255, nullable=False)
-    # Pose image the mask was drawn on (the engine replaces the pose image daily): kept as the reference
-    # to measure how much the camera moved since. None for masks drawn before it was recorded.
-    image: Union[str, None] = Field(default=None, nullable=True)
     created_at: datetime = Field(default_factory=utcnow, nullable=False)
 
 
@@ -118,8 +118,7 @@ class Detection(SQLModel, table=True):
         nullable=False,
         description="UTC timestamp of when the image was captured on-device. Defaults to created_at when unknown.",
     )
-    # Camera shift measured on the device: offset of the frame from the image the occlusion masks of the
-    # pose were drawn on, relative to the frame width and height, and the registration score. All or none.
+    # Camera shift measured on the device: offset of the frame from the reference image of the pose, relative to the frame width and height, and the registration score. All or none.
     shift_x: Union[float, None] = Field(default=None, nullable=True)
     shift_y: Union[float, None] = Field(default=None, nullable=True)
     shift_score: Union[float, None] = Field(default=None, nullable=True)

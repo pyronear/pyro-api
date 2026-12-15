@@ -6,7 +6,6 @@ from typing import List, cast
 
 from fastapi import APIRouter, Body, Depends, File, HTTPException, Path, Security, UploadFile, status
 
-from app.api.api_v1.endpoints.occlusion_masks import mask_read
 from app.api.dependencies import get_camera_crud, get_detection_crud, get_jwt, get_occlusion_mask_crud, get_pose_crud
 from app.crud import CameraCRUD, DetectionCRUD
 from app.crud.crud_occlusion_mask import OcclusionMaskCRUD
@@ -20,6 +19,16 @@ from app.services.storage import s3_service, upload_file
 from app.services.telemetry import telemetry_client
 
 router = APIRouter()
+
+
+def pose_read(pose: Pose, organization_id: int, *, with_image_url: bool = True) -> PoseRead:
+    """Read schema of a pose, with URLs to its stored images"""
+    bucket = s3_service.get_bucket(s3_service.resolve_bucket_name(organization_id))
+    image_url = bucket.get_public_url(pose.image) if with_image_url and pose.image is not None else None
+    reference_image_url = (
+        bucket.get_public_url(pose.reference_image, verify_exists=False) if pose.reference_image is not None else None
+    )
+    return PoseRead(**pose.model_dump(), image_url=image_url, reference_image_url=reference_image_url)
 
 
 @router.post("/", status_code=status.HTTP_201_CREATED, summary="Create a new pose for a camera")
@@ -54,7 +63,7 @@ async def list_current_poses(
 ) -> List[PoseRead]:
     telemetry_client.capture(f"camera|{token_payload.sub}", event="poses-list")
     rows = await poses.fetch_all(filters=[("camera_id", token_payload.sub), ("active", True)], order_by="id")
-    return [PoseRead(**row.model_dump()) for row in rows]
+    return [pose_read(row, token_payload.organization_id, with_image_url=False) for row in rows]
 
 
 @router.get("/{pose_id}", status_code=status.HTTP_200_OK, summary="Fetch information of a specific pose")
@@ -72,11 +81,7 @@ async def get_pose(
     if token_payload.organization_id != camera.organization_id and not token_payload.is_admin:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access forbidden.")
 
-    if pose.image is None:
-        return PoseRead(**pose.model_dump(), image_url=None)
-
-    bucket = s3_service.get_bucket(s3_service.resolve_bucket_name(camera.organization_id))
-    return PoseRead(**pose.model_dump(), image_url=bucket.get_public_url(pose.image))
+    return pose_read(pose, camera.organization_id)
 
 
 @router.patch("/{pose_id}", status_code=status.HTTP_200_OK, summary="Update a pose")
@@ -107,7 +112,6 @@ async def update_pose_image(
     poses: PoseCRUD = Depends(get_pose_crud),
     cameras: CameraCRUD = Depends(get_camera_crud),
     detections: DetectionCRUD = Depends(get_detection_crud),
-    masks: OcclusionMaskCRUD = Depends(get_occlusion_mask_crud),
     token_payload: TokenPayload = Security(get_jwt, scopes=[UserRole.ADMIN, UserRole.AGENT, Role.CAMERA]),
 ) -> Pose:
     # telemetry_client.capture(token_payload.sub, event="poses-update-image", properties={"pose_id": pose_id})
@@ -122,19 +126,21 @@ async def update_pose_image(
     elif token_payload.organization_id != camera.organization_id and not token_payload.is_admin:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access forbidden.")
 
+    # Read before the update, which mutates the same instance
+    previous_image = pose.image
     # Upload the file using the camera_id (poses belong to cameras)
     bucket_key = await upload_file(file, camera.organization_id, pose.camera_id)
-    # Read before the update, which mutates the same instance. Locked: a mask saved meanwhile keeps the
-    # previous image, and the cleanup below must see it.
-    previous_image = (await poses.lock(pose_id)).image
 
-    # Update the DB entry
-    updated = await poses.update(pose_id, PoseImage(image=bucket_key))
+    # Update the DB entry. The first image received stays the reference of the pose
+    payload = PoseImage(image=bucket_key)
+    if pose.reference_image is None:
+        payload.reference_image = bucket_key
+    updated = await poses.update(pose_id, payload)
 
     # Then delete the previous image, unless the key is still in use (same key re-sent, last image, detection frame,
-    # image a mask was drawn on)
+    # reference image)
     if isinstance(previous_image, str):
-        await delete_unreferenced_image(camera.organization_id, previous_image, cameras, poses, detections, masks)
+        await delete_unreferenced_image(camera.organization_id, previous_image, cameras, poses, detections)
 
     return updated
 
@@ -171,4 +177,4 @@ async def list_pose_masks(
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access forbidden.")
 
     rows = await masks.get_by_pose(pose_id)
-    return [mask_read(row, camera.organization_id) for row in rows]
+    return [OcclusionMaskRead(**row.model_dump()) for row in rows]

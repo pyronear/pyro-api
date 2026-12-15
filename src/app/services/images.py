@@ -10,7 +10,6 @@ from anyio import to_thread
 from botocore.exceptions import BotoCoreError, ClientError
 
 from app.crud import CameraCRUD, DetectionCRUD, PoseCRUD
-from app.crud.crud_occlusion_mask import OcclusionMaskCRUD
 from app.services.storage import s3_service
 
 __all__ = ["delete_objects", "delete_unreferenced_crop", "delete_unreferenced_image"]
@@ -33,16 +32,16 @@ async def delete_unreferenced_image(
     cameras: CameraCRUD,
     poses: PoseCRUD,
     detections: DetectionCRUD,
-    masks: OcclusionMaskCRUD,
 ) -> None:
-    """Delete an image object once no camera, pose, detection or mask references its key, to call after the row update"""
+    """Delete an image object once no camera, pose (image or reference image) or detection references its key, to
+    call after the row update"""
     # A key only depends on the camera, the upload second and the content: the same frame sent as last image,
     # pose image or detection frame within one second is one object
     if (
         await cameras.fetch_all(filters=("last_image", bucket_key), limit=1)
         or await poses.fetch_all(filters=("image", bucket_key), limit=1)
+        or await poses.fetch_all(filters=("reference_image", bucket_key), limit=1)
         or await detections.fetch_all(filters=("bucket_key", bucket_key), limit=1)
-        or await masks.fetch_all(filters=("image", bucket_key), limit=1)
     ):
         return
     _delete_object(organization_id, bucket_key)
