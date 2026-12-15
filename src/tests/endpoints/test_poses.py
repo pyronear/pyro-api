@@ -4,8 +4,10 @@ from unittest.mock import patch
 
 import pytest
 from httpx import AsyncClient
+from sqlalchemy import text
 from sqlmodel.ext.asyncio.session import AsyncSession
 
+from app.api.api_v1.endpoints import poses as poses_endpoint
 from app.services.storage import s3_service
 
 # Every upload inside `patch(FROZEN_CLOCK, ...)` falls in the same second, as back-to-back requests do
@@ -736,6 +738,34 @@ async def test_pose_keeps_its_first_image_as_reference(
     assert listed[1]["reference_image"] == reference
     assert "http" in listed[1]["reference_image_url"]
     assert listed[1]["image_url"] is None
+
+
+@pytest.mark.asyncio
+async def test_first_image_keeps_a_concurrent_calibration(
+    async_client: AsyncClient,
+    camera_session: AsyncSession,
+    pose_session: AsyncSession,
+    mock_img: bytes,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """A calibration committed while the first camera image uploads is not overwritten by it"""
+    cam = pytest.camera_table[0]
+    cam_auth = pytest.get_token(cam["id"], ["camera"], cam["organization_id"])
+    real_upload = poses_endpoint.upload_file
+
+    async def upload_during_calibration(*args, **kwargs):
+        key = await real_upload(*args, **kwargs)
+        # Raw SQL: the pose instance read by the endpoint still has no reference
+        await pose_session.exec(text("UPDATE poses SET reference_image = 'calibrated' WHERE id = 1"))
+        await pose_session.commit()
+        return key
+
+    monkeypatch.setattr(poses_endpoint, "upload_file", upload_during_calibration)
+    response = await async_client.patch(
+        "/poses/1/image", files={"file": ("a.png", mock_img, "image/png")}, headers=cam_auth
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["reference_image"] == "calibrated"
 
 
 @pytest.mark.parametrize(

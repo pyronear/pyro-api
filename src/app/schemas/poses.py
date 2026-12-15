@@ -35,7 +35,6 @@ class PoseUpdate(BaseModel):
 
 class PoseImage(BaseModel):
     image: str
-    reference_image: Optional[str] = None
 
 
 class PoseReferenceImage(BaseModel):

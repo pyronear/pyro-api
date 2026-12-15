@@ -134,10 +134,10 @@ async def update_pose_image(
     bucket_key = await upload_file(file, camera.organization_id, pose.camera_id)
 
     # Update the DB entry. The first image received stays the reference of the pose
-    payload = PoseImage(image=bucket_key)
     if pose.reference_image is None:
-        payload.reference_image = bucket_key
-    updated = await poses.update(pose_id, payload)
+        await poses.set_reference_image_if_missing(pose_id, bucket_key)
+    updated = await poses.update(pose_id, PoseImage(image=bucket_key))
+    await poses.session.refresh(updated)  # the reference may have been set by the statement above or a calibration
 
     # Then delete the previous image, unless the key is still in use (same key re-sent, last image, detection frame,
     # reference image)
