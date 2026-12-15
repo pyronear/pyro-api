@@ -81,6 +81,9 @@ class OcclusionMask(SQLModel, table=True):
     id: int = Field(default=None, primary_key=True)
     pose_id: int = Field(..., foreign_key="poses.id", ondelete="CASCADE", nullable=False)
     mask: str = Field(..., min_length=2, max_length=255, nullable=False)
+    # Pose image the mask was drawn on (the engine replaces the pose image daily): kept as the reference
+    # to measure how much the camera moved since. None for masks drawn before it was recorded.
+    image: Union[str, None] = Field(default=None, nullable=True)
     created_at: datetime = Field(default_factory=utcnow, nullable=False)
 
 

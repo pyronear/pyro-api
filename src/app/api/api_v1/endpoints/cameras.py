@@ -11,14 +11,22 @@ from fastapi import APIRouter, Depends, File, HTTPException, Path, Security, Upl
 from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
-from app.api.dependencies import get_alert_crud, get_camera_crud, get_detection_crud, get_jwt, get_pose_crud
+from app.api.dependencies import (
+    get_alert_crud,
+    get_camera_crud,
+    get_detection_crud,
+    get_jwt,
+    get_occlusion_mask_crud,
+    get_pose_crud,
+)
 from app.core.config import settings
 from app.core.security import create_access_token
 from app.core.time import utcnow
 from app.crud import AlertCRUD, CameraCRUD, DetectionCRUD
+from app.crud.crud_occlusion_mask import OcclusionMaskCRUD
 from app.crud.crud_pose import PoseCRUD
 from app.db import get_session
-from app.models import AlertSequence, Camera, Detection, Pose, Role, Sequence, UserRole
+from app.models import AlertSequence, Camera, Detection, OcclusionMask, Pose, Role, Sequence, UserRole
 from app.schemas.cameras import (
     CameraAngleOfView,
     CameraCreate,
@@ -150,6 +158,7 @@ async def update_image(
     cameras: CameraCRUD = Depends(get_camera_crud),
     poses: PoseCRUD = Depends(get_pose_crud),
     detections: DetectionCRUD = Depends(get_detection_crud),
+    masks: OcclusionMaskCRUD = Depends(get_occlusion_mask_crud),
     token_payload: TokenPayload = Security(get_jwt, scopes=[Role.CAMERA]),
 ) -> CameraOut:
     # telemetry_client.capture(f"camera|{token_payload.sub}", event="cameras-image")
@@ -161,7 +170,9 @@ async def update_image(
     camera = await cameras.update(token_payload.sub, LastImage(last_image=bucket_key, last_active_at=utcnow()))
     # Then delete the previous image, unless the key is still in use (same key re-sent, pose image, detection frame)
     if isinstance(previous_image, str):
-        await delete_unreferenced_image(token_payload.organization_id, previous_image, cameras, poses, detections)
+        await delete_unreferenced_image(
+            token_payload.organization_id, previous_image, cameras, poses, detections, masks
+        )
     return CameraOut(**camera.model_dump())
 
 
@@ -265,7 +276,13 @@ async def delete_camera(
         frames: Any = select(Detection.bucket_key, Detection.crop_bucket_key, Detection.native_crop_bucket_key).where(
             Detection.camera_id == camera_id
         )
+        mask_images: Any = (
+            select(OcclusionMask.image)
+            .join(Pose, cast(Any, Pose.id == OcclusionMask.pose_id))
+            .where(Pose.camera_id == camera_id, cast(Any, OcclusionMask.image).is_not(None))
+        )
         bucket_keys.extend((await session.exec(images)).all())
+        bucket_keys.extend((await session.exec(mask_images)).all())
         for detection_keys in (await session.exec(frames)).all():
             bucket_keys.extend(key for key in detection_keys if key)
         # The database deletes its poses, sequences and detections, their occlusion masks and alert links

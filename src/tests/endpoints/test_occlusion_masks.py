@@ -4,6 +4,8 @@ import pytest
 from httpx import AsyncClient
 from sqlmodel.ext.asyncio.session import AsyncSession
 
+from app.services.storage import s3_service
+
 
 @pytest.mark.parametrize(
     ("user_idx", "payload", "status_code", "status_detail"),
@@ -173,3 +175,61 @@ async def test_delete_occlusion_mask(
 
     if isinstance(status_detail, str):
         assert response.json()["detail"] == status_detail
+
+
+def _stored(organization_id: int, bucket_key: str) -> bool:
+    return s3_service.get_bucket(s3_service.resolve_bucket_name(organization_id)).check_file_existence(bucket_key)
+
+
+@pytest.mark.asyncio
+async def test_occlusion_mask_keeps_its_pose_image(
+    async_client: AsyncClient,
+    pose_session: AsyncSession,
+    mock_img: bytes,
+):
+    """A mask keeps the pose image it was drawn on through the daily pose image upload, until it is redrawn"""
+    cam = pytest.camera_table[0]
+    org = cam["organization_id"]
+    cam_auth = pytest.get_token(cam["id"], ["camera"], org)
+    user = pytest.user_table[0]
+    user_auth = pytest.get_token(user["id"], user["role"].split(), user["organization_id"])
+
+    async def upload(payload: bytes) -> str:
+        response = await async_client.patch(
+            "/poses/1/image", files={"file": ("image.jpg", payload, "image/jpeg")}, headers=cam_auth
+        )
+        assert response.status_code == 200
+        return response.json()["image"]
+
+    drawn_on = await upload(mock_img)
+    response = await async_client.post(
+        "/occlusion_masks", json={"pose_id": 1, "mask": "(0.1,0.1,0.9,0.9)"}, headers=user_auth
+    )
+    assert response.status_code == 201
+    mask = response.json()
+    assert mask["image"] == drawn_on
+    assert isinstance(mask["image_url"], str)
+
+    # The daily upload replaces the pose image, the mask keeps its own
+    redrawn_on = await upload(mock_img + b"next")
+    assert _stored(org, drawn_on)
+    response = await async_client.get("/poses/1/occlusion_masks", headers=cam_auth)
+    assert response.status_code == 200
+    listed = next(m for m in response.json() if m["id"] == mask["id"])
+    assert listed["image"] == drawn_on
+    assert isinstance(listed["image_url"], str)
+
+    # Redrawn on the current pose image: the previous one is no longer referenced
+    response = await async_client.patch(
+        f"/occlusion_masks/{mask['id']}", json={"mask": "(0.2,0.2,0.8,0.8)"}, headers=user_auth
+    )
+    assert response.status_code == 200
+    assert response.json()["image"] == redrawn_on
+    assert not _stored(org, drawn_on)
+
+    # Once the pose moves on and the mask is deleted, nothing references the image anymore
+    await upload(mock_img + b"later")
+    assert _stored(org, redrawn_on)
+    response = await async_client.delete(f"/occlusion_masks/{mask['id']}", headers=user_auth)
+    assert response.status_code == 200
+    assert not _stored(org, redrawn_on)

@@ -32,12 +32,14 @@ from app.api.dependencies import (
     get_camera_crud,
     get_detection_crud,
     get_jwt,
+    get_occlusion_mask_crud,
     get_pose_crud,
     get_sequence_crud,
 )
 from app.core.config import settings
 from app.core.time import to_utc_naive, utcnow
 from app.crud import AlertCRUD, CameraCRUD, DetectionCRUD, PoseCRUD, SequenceCRUD
+from app.crud.crud_occlusion_mask import OcclusionMaskCRUD
 from app.models import (
     TEMPORAL_SCORE_SOURCE_ENGINE,
     Alert,
@@ -968,6 +970,7 @@ async def delete_detection(
     detections: DetectionCRUD = Depends(get_detection_crud),
     cameras: CameraCRUD = Depends(get_camera_crud),
     poses: PoseCRUD = Depends(get_pose_crud),
+    masks: OcclusionMaskCRUD = Depends(get_occlusion_mask_crud),
     token_payload: TokenPayload = Security(get_jwt, scopes=[UserRole.ADMIN]),
 ) -> None:
     telemetry_client.capture(token_payload.sub, event="detections-deletion", properties={"detection_id": detection_id})
@@ -983,4 +986,4 @@ async def delete_detection(
     # The frame object is shared by every detection of the same upload (multi-bbox siblings,
     # continuity rows), and can back a last image or a pose image: only delete it once no row
     # references it.
-    await delete_unreferenced_image(camera.organization_id, detection.bucket_key, cameras, poses, detections)
+    await delete_unreferenced_image(camera.organization_id, detection.bucket_key, cameras, poses, detections, masks)

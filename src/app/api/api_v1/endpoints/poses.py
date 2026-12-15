@@ -6,6 +6,7 @@ from typing import List, cast
 
 from fastapi import APIRouter, Body, Depends, File, HTTPException, Path, Security, UploadFile, status
 
+from app.api.api_v1.endpoints.occlusion_masks import mask_read
 from app.api.dependencies import get_camera_crud, get_detection_crud, get_jwt, get_occlusion_mask_crud, get_pose_crud
 from app.crud import CameraCRUD, DetectionCRUD
 from app.crud.crud_occlusion_mask import OcclusionMaskCRUD
@@ -106,6 +107,7 @@ async def update_pose_image(
     poses: PoseCRUD = Depends(get_pose_crud),
     cameras: CameraCRUD = Depends(get_camera_crud),
     detections: DetectionCRUD = Depends(get_detection_crud),
+    masks: OcclusionMaskCRUD = Depends(get_occlusion_mask_crud),
     token_payload: TokenPayload = Security(get_jwt, scopes=[UserRole.ADMIN, UserRole.AGENT, Role.CAMERA]),
 ) -> Pose:
     # telemetry_client.capture(token_payload.sub, event="poses-update-image", properties={"pose_id": pose_id})
@@ -128,9 +130,10 @@ async def update_pose_image(
     # Update the DB entry
     updated = await poses.update(pose_id, PoseImage(image=bucket_key))
 
-    # Then delete the previous image, unless the key is still in use (same key re-sent, last image, detection frame)
+    # Then delete the previous image, unless the key is still in use (same key re-sent, last image, detection frame,
+    # image a mask was drawn on)
     if isinstance(previous_image, str):
-        await delete_unreferenced_image(camera.organization_id, previous_image, cameras, poses, detections)
+        await delete_unreferenced_image(camera.organization_id, previous_image, cameras, poses, detections, masks)
 
     return updated
 
@@ -167,4 +170,4 @@ async def list_pose_masks(
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access forbidden.")
 
     rows = await masks.get_by_pose(pose_id)
-    return [OcclusionMaskRead(**row.model_dump()) for row in rows]
+    return [mask_read(row, camera.organization_id) for row in rows]
