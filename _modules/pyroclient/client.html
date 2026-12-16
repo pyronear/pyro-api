@@ -232,6 +232,7 @@
     <span class="n">POSES_CREATE</span> <span class="o">=</span> <span class="s2">"poses/"</span>
     <span class="n">POSES_BY_ID</span> <span class="o">=</span> <span class="s2">"poses/</span><span class="si">{pose_id}</span><span class="s2">"</span>
     <span class="n">POSES_IMAGE</span> <span class="o">=</span> <span class="s2">"poses/</span><span class="si">{pose_id}</span><span class="s2">/image"</span>
+    <span class="n">POSES_REFERENCE_IMAGE</span> <span class="o">=</span> <span class="s2">"poses/</span><span class="si">{pose_id}</span><span class="s2">/reference_image"</span>
     <span class="n">POSES_MASKS_BY_ID</span> <span class="o">=</span> <span class="s2">"poses/</span><span class="si">{pose_id}</span><span class="s2">/occlusion_masks"</span>
     <span class="c1"># OCCLUSION MASKS</span>
     <span class="n">OCCLUSION_MASKS_CREATE</span> <span class="o">=</span> <span class="s2">"occlusion_masks"</span>
@@ -472,6 +473,28 @@
             <span class="n">timeout</span><span class="o">=</span><span class="bp">self</span><span class="o">.</span><span class="n">timeout</span><span class="p">,</span>
         <span class="p">)</span></div>
 
+<div class="viewcode-block" id="Client.update_pose_reference_image"><a class="viewcode-back" href="../../client.html#pyroclient.client.Client.update_pose_reference_image">[docs]</a>    <span class="k">def</span><span class="w"> </span><span class="nf">update_pose_reference_image</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">pose_id</span><span class="p">:</span> <span class="nb">int</span><span class="p">,</span> <span class="n">media</span><span class="p">:</span> <span class="nb">bytes</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">Response</span><span class="p">:</span>
+<span class="w">        </span><span class="sd">"""Replace the reference image of a pose, from which the device measures how much the camera moved</span>
+
+<span class="sd">        &gt;&gt;&gt; from pyroclient import Client</span>
+<span class="sd">        &gt;&gt;&gt; api_client = Client("MY_USER_TOKEN")</span>
+<span class="sd">        &gt;&gt;&gt; with open("path/to/my/file.ext", "rb") as f: data = f.read()</span>
+<span class="sd">        &gt;&gt;&gt; response = api_client.update_pose_reference_image(pose_id=1, media=data)</span>
+
+<span class="sd">        Args:</span>
+<span class="sd">            pose_id: ID of the pose</span>
+<span class="sd">            media: byte data of the image</span>
+
+<span class="sd">        Returns:</span>
+<span class="sd">            HTTP response containing the updated pose info</span>
+<span class="sd">        """</span>
+        <span class="k">return</span> <span class="n">requests</span><span class="o">.</span><span class="n">patch</span><span class="p">(</span>
+            <span class="n">urljoin</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">_route_prefix</span><span class="p">,</span> <span class="n">ClientRoute</span><span class="o">.</span><span class="n">POSES_REFERENCE_IMAGE</span><span class="o">.</span><span class="n">format</span><span class="p">(</span><span class="n">pose_id</span><span class="o">=</span><span class="n">pose_id</span><span class="p">)),</span>
+            <span class="n">headers</span><span class="o">=</span><span class="bp">self</span><span class="o">.</span><span class="n">headers</span><span class="p">,</span>
+            <span class="n">files</span><span class="o">=</span><span class="p">{</span><span class="s2">"file"</span><span class="p">:</span> <span class="p">(</span><span class="s2">"image.jpg"</span><span class="p">,</span> <span class="n">media</span><span class="p">,</span> <span class="s2">"image/jpeg"</span><span class="p">)},</span>
+            <span class="n">timeout</span><span class="o">=</span><span class="bp">self</span><span class="o">.</span><span class="n">timeout</span><span class="p">,</span>
+        <span class="p">)</span></div>
+
 <div class="viewcode-block" id="Client.delete_pose"><a class="viewcode-back" href="../../client.html#pyroclient.client.Client.delete_pose">[docs]</a>    <span class="k">def</span><span class="w"> </span><span class="nf">delete_pose</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">pose_id</span><span class="p">:</span> <span class="nb">int</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">Response</span><span class="p">:</span>
 <span class="w">        </span><span class="sd">"""Delete a pose</span>
 
@@ -572,6 +595,7 @@
         <span class="n">temporal_model_scores</span><span class="p">:</span> <span class="n">List</span><span class="p">[</span><span class="nb">float</span><span class="p">]</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
         <span class="n">native_crops</span><span class="p">:</span> <span class="n">List</span><span class="p">[</span><span class="nb">bytes</span><span class="p">]</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
         <span class="n">native_crop_windows</span><span class="p">:</span> <span class="n">List</span><span class="p">[</span><span class="n">Tuple</span><span class="p">[</span><span class="nb">float</span><span class="p">,</span> <span class="nb">float</span><span class="p">,</span> <span class="nb">float</span><span class="p">,</span> <span class="nb">float</span><span class="p">]]</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+        <span class="n">shift</span><span class="p">:</span> <span class="n">Tuple</span><span class="p">[</span><span class="nb">float</span><span class="p">,</span> <span class="nb">float</span><span class="p">,</span> <span class="nb">float</span><span class="p">,</span> <span class="nb">str</span><span class="p">]</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
     <span class="p">)</span> <span class="o">-&gt;</span> <span class="n">Response</span><span class="p">:</span>
 <span class="w">        </span><span class="sd">"""Notify the detection of a wildfire on the picture taken by a camera.</span>
 
@@ -599,6 +623,9 @@
 <span class="sd">            native_crop_windows: position of each native crop in the full frame, as relative coordinates</span>
 <span class="sd">                in order xmin, ymin, xmax, ymax. Required with `native_crops`, one per native crop. The API</span>
 <span class="sd">                rejects a window that does not contain its bbox.</span>
+<span class="sd">            shift: optional camera shift measured on the device, as (dx, dy, score, reference): offset of the</span>
+<span class="sd">                frame from the reference image of the pose, relative to the frame width and height, the</span>
+<span class="sd">                registration score, and the bucket key of the reference image it was measured from.</span>
 
 <span class="sd">        Returns:</span>
 <span class="sd">            HTTP response</span>
@@ -623,12 +650,22 @@
             <span class="c1"># NaN passes both comparisons, so check finiteness explicitly</span>
             <span class="k">if</span> <span class="nb">any</span><span class="p">(</span><span class="ow">not</span> <span class="n">math</span><span class="o">.</span><span class="n">isfinite</span><span class="p">(</span><span class="n">score</span><span class="p">)</span> <span class="ow">or</span> <span class="n">score</span> <span class="o">&gt;</span> <span class="mi">1</span> <span class="ow">or</span> <span class="n">score</span> <span class="o">&lt;</span> <span class="mi">0</span> <span class="k">for</span> <span class="n">score</span> <span class="ow">in</span> <span class="n">temporal_model_scores</span><span class="p">):</span>
                 <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="s2">"temporal_model_scores are expected to be probabilities"</span><span class="p">)</span>
+        <span class="k">if</span> <span class="n">shift</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span> <span class="ow">and</span> <span class="p">(</span>
+            <span class="nb">len</span><span class="p">(</span><span class="n">shift</span><span class="p">)</span> <span class="o">!=</span> <span class="mi">4</span>
+            <span class="ow">or</span> <span class="ow">not</span> <span class="nb">all</span><span class="p">(</span><span class="n">math</span><span class="o">.</span><span class="n">isfinite</span><span class="p">(</span><span class="n">v</span><span class="p">)</span> <span class="ow">and</span> <span class="o">-</span><span class="mi">1</span> <span class="o">&lt;=</span> <span class="n">v</span> <span class="o">&lt;=</span> <span class="mi">1</span> <span class="k">for</span> <span class="n">v</span> <span class="ow">in</span> <span class="n">shift</span><span class="p">[:</span><span class="mi">3</span><span class="p">])</span>
+            <span class="ow">or</span> <span class="ow">not</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">shift</span><span class="p">[</span><span class="mi">3</span><span class="p">],</span> <span class="nb">str</span><span class="p">)</span>
+            <span class="ow">or</span> <span class="ow">not</span> <span class="n">shift</span><span class="p">[</span><span class="mi">3</span><span class="p">]</span>
+        <span class="p">):</span>
+            <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="s2">"shift is expected to be (dx, dy, score, reference) with dx, dy, score in [-1, 1]"</span><span class="p">)</span>
         <span class="n">data</span><span class="p">:</span> <span class="n">Dict</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="nb">str</span><span class="p">]</span> <span class="o">=</span> <span class="p">{</span>
             <span class="s2">"bboxes"</span><span class="p">:</span> <span class="n">_dump_bbox_to_json</span><span class="p">(</span><span class="n">bboxes</span><span class="p">),</span>
         <span class="p">}</span>
         <span class="n">data</span><span class="p">[</span><span class="s2">"pose_id"</span><span class="p">]</span> <span class="o">=</span> <span class="nb">str</span><span class="p">(</span><span class="n">pose_id</span><span class="p">)</span>
         <span class="k">if</span> <span class="n">recorded_at</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
             <span class="n">data</span><span class="p">[</span><span class="s2">"recorded_at"</span><span class="p">]</span> <span class="o">=</span> <span class="n">recorded_at</span>
+        <span class="k">if</span> <span class="n">shift</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
+            <span class="n">data</span><span class="o">.</span><span class="n">update</span><span class="p">(</span><span class="nb">zip</span><span class="p">((</span><span class="s2">"shift_x"</span><span class="p">,</span> <span class="s2">"shift_y"</span><span class="p">,</span> <span class="s2">"shift_score"</span><span class="p">),</span> <span class="p">(</span><span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">v</span><span class="si">:</span><span class="s2">.6f</span><span class="si">}</span><span class="s2">"</span> <span class="k">for</span> <span class="n">v</span> <span class="ow">in</span> <span class="n">shift</span><span class="p">[:</span><span class="mi">3</span><span class="p">]),</span> <span class="n">strict</span><span class="o">=</span><span class="kc">True</span><span class="p">))</span>
+            <span class="n">data</span><span class="p">[</span><span class="s2">"shift_reference"</span><span class="p">]</span> <span class="o">=</span> <span class="n">shift</span><span class="p">[</span><span class="mi">3</span><span class="p">]</span>
         <span class="k">if</span> <span class="n">temporal_model_scores</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
             <span class="n">data</span><span class="p">[</span><span class="s2">"temporal_model_scores"</span><span class="p">]</span> <span class="o">=</span> <span class="sa">f</span><span class="s2">"[</span><span class="si">{</span><span class="s1">','</span><span class="o">.</span><span class="n">join</span><span class="p">(</span><span class="n">_to_str</span><span class="p">(</span><span class="n">score</span><span class="p">)</span><span class="w"> </span><span class="k">for</span><span class="w"> </span><span class="n">score</span><span class="w"> </span><span class="ow">in</span><span class="w"> </span><span class="n">temporal_model_scores</span><span class="p">)</span><span class="si">}</span><span class="s2">]"</span>
         <span class="c1"># Use a list of tuples (not a dict) so the repeated "crop" key is preserved per bbox.</span>
