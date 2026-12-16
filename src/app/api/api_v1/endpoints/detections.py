@@ -615,6 +615,30 @@ async def create_detection(
         ),
         json_schema_extra={"examples": ["[(0.25,0.3,0.583333,0.633333)]"]},
     ),
+    shift_x: Optional[float] = Form(
+        None,
+        ge=-1,
+        le=1,
+        description=(
+            "camera shift measured on the device: horizontal offset of the frame from the reference image of the "
+            "pose, relative to the frame width. Given with shift_y and shift_score. "
+            "Stored on the detections of the boxes, not on continuity rows."
+        ),
+    ),
+    shift_y: Optional[float] = Form(
+        None, ge=-1, le=1, description="vertical offset of the camera shift, relative to the frame height"
+    ),
+    shift_score: Optional[float] = Form(
+        None, ge=-1, le=1, description="registration score of the camera shift (correlation, not a probability)"
+    ),
+    shift_reference: Optional[str] = Form(
+        None,
+        max_length=100,
+        description=(
+            "bucket key of the reference image of the pose the camera shift was measured from "
+            "(`reference_image` of the pose), so shifts stay readable after a recalibration"
+        ),
+    ),
     file: UploadFile = File(..., alias="file"),
     crop_files: Optional[List[UploadFile]] = File(None, alias="crop"),
     native_crop_files: Optional[List[UploadFile]] = File(
@@ -705,6 +729,18 @@ async def create_detection(
                 detail="Number of temporal model scores must match the number of bboxes.",
             )
 
+    shift = (shift_x, shift_y, shift_score, shift_reference)
+    if None in shift and any(value is not None for value in shift):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="shift_x, shift_y, shift_score and shift_reference must be given together.",
+        )
+    # Pose images of a camera are stored under its id: a camera cannot cite (and keep) another camera's images
+    if shift_reference is not None and not shift_reference.startswith(f"{token_payload.sub}-"):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="shift_reference is not an image of this camera."
+        )
+
     # The engine may report when the image was actually captured; fall back to now when it doesn't.
     # This is the event time the platform displays, and it sets the sequence's started_at; liveness
     # gates (last_seen_at, continuity) still key on created_at, the monotonic server clock. Aware
@@ -768,6 +804,10 @@ async def create_detection(
                 bbox=single_bboxes,
                 others_bboxes=others_bboxes,
                 recorded_at=effective_recorded_at,
+                shift_x=shift_x,
+                shift_y=shift_y,
+                shift_score=shift_score,
+                shift_reference=shift_reference,
             ),
             commit=False,
         )
@@ -984,3 +1024,5 @@ async def delete_detection(
     # continuity rows), and can back a last image or a pose image: only delete it once no row
     # references it.
     await delete_unreferenced_image(camera.organization_id, detection.bucket_key, cameras, poses, detections)
+    if detection.shift_reference and detection.shift_reference != detection.bucket_key:
+        await delete_unreferenced_image(camera.organization_id, detection.shift_reference, cameras, poses, detections)

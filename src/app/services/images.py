@@ -33,13 +33,16 @@ async def delete_unreferenced_image(
     poses: PoseCRUD,
     detections: DetectionCRUD,
 ) -> None:
-    """Delete an image object once no camera, pose or detection references its key, to call after the row update"""
+    """Delete an image object once no camera, pose (image or reference image) or detection (frame or reference of
+    its shift) references its key, to call after the row update"""
     # A key only depends on the camera, the upload second and the content: the same frame sent as last image,
     # pose image or detection frame within one second is one object
     if (
         await cameras.fetch_all(filters=("last_image", bucket_key), limit=1)
         or await poses.fetch_all(filters=("image", bucket_key), limit=1)
+        or await poses.fetch_all(filters=("reference_image", bucket_key), limit=1)
         or await detections.fetch_all(filters=("bucket_key", bucket_key), limit=1)
+        or await detections.fetch_all(filters=("shift_reference", bucket_key), limit=1)
     ):
         return
     _delete_object(organization_id, bucket_key)

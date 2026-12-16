@@ -109,6 +109,21 @@ def test_create_detection_forwards_recorded_at(monkeypatch):
     with pytest.raises(ValueError, match="same length"):
         api_client.create_detection(b"img", [(0.1, 0.1, 0.5, 0.8, 0.5)], pose_id=1, temporal_model_scores=[0.6, 0.1])
 
+    captured.clear()
+    api_client.create_detection(
+        b"img", [(0.1, 0.1, 0.5, 0.8, 0.5)], pose_id=1, shift=(0.0125, -0.004, 0.83, "1-ref.jpg")
+    )
+    assert [captured["data"][k] for k in ("shift_x", "shift_y", "shift_score", "shift_reference")] == [
+        "0.012500",
+        "-0.004000",
+        "0.830000",
+        "1-ref.jpg",
+    ]
+
+    for shift in ((float("nan"), 0, 0.9, "1-ref.jpg"), (0.01, 0, 0.9), (0.01, 0, 0.9, "")):
+        with pytest.raises(ValueError, match="shift"):
+            api_client.create_detection(b"img", [(0.1, 0.1, 0.5, 0.8, 0.5)], pose_id=1, shift=shift)
+
 
 def test_get_current_poses_camera(cam_token, cam_pose_id):
     cam_client = Client(cam_token, "http://localhost:5050", timeout=10)
@@ -163,6 +178,16 @@ def test_update_pose_image_camera(cam_token, cam_pose_id, mock_img):
     assert response.status_code == 200, response.__dict__
     assert isinstance(response.json()["image"], str)
     assert response.json()["image"] != ""
+
+
+def test_update_pose_reference_image(cam_token, cam_pose_id, mock_img):
+    admin_client = Client(pytest.admin_token, "http://localhost:5050", timeout=10)
+    response = admin_client.update_pose_reference_image(cam_pose_id, mock_img)
+    assert response.status_code == 200, response.__dict__
+    assert isinstance(response.json()["reference_image"], str)
+    assert "http" in response.json()["reference_image_url"]
+    cam_client = Client(cam_token, "http://localhost:5050", timeout=10)
+    assert cam_client.update_pose_reference_image(cam_pose_id, mock_img).status_code == 403
 
 
 @pytest.fixture(scope="session")

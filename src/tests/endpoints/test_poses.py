@@ -4,8 +4,10 @@ from unittest.mock import patch
 
 import pytest
 from httpx import AsyncClient
+from sqlalchemy import text
 from sqlmodel.ext.asyncio.session import AsyncSession
 
+from app.api.api_v1.endpoints import poses as poses_endpoint
 from app.services.storage import s3_service
 
 # Every upload inside `patch(FROZEN_CLOCK, ...)` falls in the same second, as back-to-back requests do
@@ -153,6 +155,8 @@ async def test_create_pose_camera_scope(
                 "active": True,
                 "image": None,
                 "image_url": None,
+                "reference_image": None,
+                "reference_image_url": None,
             },
         ),
         (
@@ -168,6 +172,8 @@ async def test_create_pose_camera_scope(
                 "active": True,
                 "image": None,
                 "image_url": None,
+                "reference_image": None,
+                "reference_image_url": None,
             },
         ),
     ],
@@ -223,6 +229,8 @@ async def test_get_pose(
                 "active": True,
                 "image": None,
                 "image_url": None,
+                "reference_image": None,
+                "reference_image_url": None,
             },
         ),
         (
@@ -239,6 +247,8 @@ async def test_get_pose(
                 "active": True,
                 "image": None,
                 "image_url": None,
+                "reference_image": None,
+                "reference_image_url": None,
             },
         ),
     ],
@@ -617,15 +627,17 @@ async def test_update_pose_image_deletes_previous_image(
     cam = pytest.camera_table[0]
     auth = pytest.get_token(cam["id"], ["camera"], cam["organization_id"])
     keys = []
-    for payload in (mock_img, mock_img + b"next"):
+    for payload in (mock_img, mock_img + b"next", mock_img + b"last"):
         response = await async_client.patch(
             "/poses/1/image", files={"file": ("image.jpg", payload, "image/jpeg")}, headers=auth
         )
         assert response.status_code == 200
         keys.append(response.json()["image"])
-    assert keys[0] != keys[1]
-    assert not _stored(cam["organization_id"], keys[0])
-    assert _stored(cam["organization_id"], keys[1])
+    assert len(set(keys)) == 3
+    # The first image is the reference of the pose: kept
+    assert _stored(cam["organization_id"], keys[0])
+    assert not _stored(cam["organization_id"], keys[1])
+    assert _stored(cam["organization_id"], keys[2])
 
 
 @pytest.mark.asyncio
@@ -662,6 +674,11 @@ async def test_camera_image_update_keeps_pose_image(
     """The engine sends one frame as last image then as daily pose image: the next last image keeps the pose image"""
     cam = pytest.camera_table[0]
     auth = pytest.get_token(cam["id"], ["camera"], cam["organization_id"])
+    # A first pose image, kept as the reference of the pose
+    response = await async_client.patch(
+        "/poses/1/image", files={"file": ("first.jpg", mock_img + b"first", "image/jpeg")}, headers=auth
+    )
+    assert response.status_code == 200
     with patch(FROZEN_CLOCK, return_value=FROZEN_NOW):
         response = await async_client.patch(
             "/cameras/image", files={"file": ("frame.jpg", mock_img, "image/jpeg")}, headers=auth
@@ -683,3 +700,165 @@ async def test_camera_image_update_keeps_pose_image(
     )
     assert response.status_code == 200
     assert not _stored(cam["organization_id"], pose_key)
+
+
+@pytest.mark.asyncio
+async def test_pose_keeps_its_first_image_as_reference(
+    async_client: AsyncClient,
+    camera_session: AsyncSession,
+    pose_session: AsyncSession,
+    mock_img: bytes,
+):
+    """The first image received stays the reference of the pose: later uploads replace the image only"""
+    cam = pytest.camera_table[0]
+    cam_auth = pytest.get_token(cam["id"], ["camera"], cam["organization_id"])
+    admin = pytest.user_table[0]
+    auth = pytest.get_token(admin["id"], admin["role"].split(), admin["organization_id"])
+
+    first = await async_client.patch(
+        "/poses/1/image", files={"file": ("a.png", mock_img, "image/png")}, headers=cam_auth
+    )
+    assert first.status_code == 200, first.text
+    reference = first.json()["image"]
+    assert first.json()["reference_image"] == reference
+
+    second = await async_client.patch(
+        "/poses/1/image", files={"file": ("b.png", mock_img + b"next", "image/png")}, headers=cam_auth
+    )
+    assert second.status_code == 200, second.text
+    assert second.json()["image"] != reference
+    assert second.json()["reference_image"] == reference
+    # The replaced image is still the reference: not deleted
+    assert _stored(cam["organization_id"], reference)
+
+    pose = (await async_client.get("/poses/1", headers=auth)).json()
+    assert pose["reference_image"] == reference
+    assert "http" in pose["reference_image_url"]
+    listed = {p["id"]: p for p in (await async_client.get("/poses", headers=cam_auth)).json()}
+    assert listed[1]["reference_image"] == reference
+    assert "http" in listed[1]["reference_image_url"]
+    assert listed[1]["image_url"] is None
+
+
+@pytest.mark.asyncio
+async def test_first_image_keeps_a_concurrent_calibration(
+    async_client: AsyncClient,
+    camera_session: AsyncSession,
+    pose_session: AsyncSession,
+    mock_img: bytes,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """A calibration committed while the first camera image uploads is not overwritten by it"""
+    cam = pytest.camera_table[0]
+    cam_auth = pytest.get_token(cam["id"], ["camera"], cam["organization_id"])
+    real_upload = poses_endpoint.upload_file
+
+    async def upload_during_calibration(*args, **kwargs):
+        key = await real_upload(*args, **kwargs)
+        # Raw SQL: the pose instance read by the endpoint still has no reference
+        await pose_session.exec(text("UPDATE poses SET reference_image = 'calibrated' WHERE id = 1"))
+        await pose_session.commit()
+        return key
+
+    monkeypatch.setattr(poses_endpoint, "upload_file", upload_during_calibration)
+    response = await async_client.patch(
+        "/poses/1/image", files={"file": ("a.png", mock_img, "image/png")}, headers=cam_auth
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["reference_image"] == "calibrated"
+
+
+@pytest.mark.parametrize(
+    ("auth_type", "auth_idx", "status_code"),
+    [
+        ("user", 0, 200),  # Admin
+        ("user", 1, 200),  # Agent of the organization
+        ("user", 2, 403),  # User from another organization
+        ("camera", 0, 403),  # The camera cannot set its own reference
+    ],
+)
+@pytest.mark.asyncio
+async def test_update_pose_reference_image(
+    async_client: AsyncClient,
+    camera_session: AsyncSession,
+    pose_session: AsyncSession,
+    mock_img: bytes,
+    auth_type: str,
+    auth_idx: int,
+    status_code: int,
+):
+    """A calibration replaces the reference image; the daily pose image upload keeps it"""
+    cam = pytest.camera_table[0]
+    cam_auth = pytest.get_token(cam["id"], ["camera"], cam["organization_id"])
+    first = await async_client.patch(
+        "/poses/1/image", files={"file": ("a.jpg", mock_img, "image/jpeg")}, headers=cam_auth
+    )
+    old_reference = first.json()["reference_image"]
+
+    if auth_type == "camera":
+        auth = cam_auth
+    else:
+        user = pytest.user_table[auth_idx]
+        auth = pytest.get_token(user["id"], user["role"].split(), user["organization_id"])
+    response = await async_client.patch(
+        "/poses/1/reference_image", files={"file": ("ref.jpg", mock_img + b"ref", "image/jpeg")}, headers=auth
+    )
+    assert response.status_code == status_code, response.text
+    if status_code != 200:
+        return
+    reference = response.json()["reference_image"]
+    assert reference != old_reference
+    assert "http" in response.json()["reference_image_url"]
+    assert _stored(cam["organization_id"], reference)
+    # The old reference is still the pose image: kept until the next daily upload replaces it
+    assert _stored(cam["organization_id"], old_reference)
+    daily = await async_client.patch(
+        "/poses/1/image", files={"file": ("b.jpg", mock_img + b"next", "image/jpeg")}, headers=cam_auth
+    )
+    assert daily.json()["reference_image"] == reference
+    assert not _stored(cam["organization_id"], old_reference)
+
+
+@pytest.mark.asyncio
+async def test_replaced_reference_is_kept_while_shifts_cite_it(
+    async_client: AsyncClient,
+    camera_session: AsyncSession,
+    pose_session: AsyncSession,
+    mock_img: bytes,
+):
+    """Shifts measured from a reference stay readable after a calibration: the old image is kept while cited"""
+    cam = pytest.camera_table[0]
+    org = cam["organization_id"]
+    cam_auth = pytest.get_token(cam["id"], ["camera"], org)
+    admin = pytest.user_table[0]
+    admin_auth = pytest.get_token(admin["id"], admin["role"].split(), admin["organization_id"])
+
+    old = (
+        await async_client.patch("/poses/1/image", files={"file": ("a.jpg", mock_img, "image/jpeg")}, headers=cam_auth)
+    ).json()["reference_image"]
+    detection = await async_client.post(
+        "/detections",
+        data={
+            "pose_id": 1,
+            "bboxes": "[(0.1,0.1,0.2,0.2,0.9)]",
+            "shift_x": "0.01",
+            "shift_y": "0",
+            "shift_score": "0.9",
+            "shift_reference": old,
+        },
+        files={"file": ("d.jpg", mock_img + b"alert", "image/jpeg")},
+        headers=cam_auth,
+    )
+    assert detection.status_code == 201, detection.text
+    await async_client.patch(
+        "/poses/1/reference_image", files={"file": ("ref.jpg", mock_img + b"ref", "image/jpeg")}, headers=admin_auth
+    )
+    await async_client.patch(
+        "/poses/1/image", files={"file": ("b.jpg", mock_img + b"next", "image/jpeg")}, headers=cam_auth
+    )
+    # Neither the pose image nor its reference any more, but a shift was measured from it
+    assert _stored(org, old)
+
+    response = await async_client.delete(f"/detections/{detection.json()['id']}", headers=admin_auth)
+    assert response.status_code == 200, response.text
+    assert not _stored(org, old)
