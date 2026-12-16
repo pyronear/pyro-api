@@ -22,9 +22,13 @@ def upgrade() -> None:
     op.add_column("detections", sa.Column("shift_x", sa.Float(), nullable=True))
     op.add_column("detections", sa.Column("shift_y", sa.Float(), nullable=True))
     op.add_column("detections", sa.Column("shift_score", sa.Float(), nullable=True))
+    op.add_column("detections", sa.Column("shift_reference", sa.String(), nullable=True))
+    op.create_index("ix_detections_shift_reference", "detections", ["shift_reference"])
 
 
 def downgrade() -> None:
+    op.drop_index("ix_detections_shift_reference", table_name="detections")
+    op.drop_column("detections", "shift_reference")
     op.drop_column("detections", "shift_score")
     op.drop_column("detections", "shift_y")
     op.drop_column("detections", "shift_x")

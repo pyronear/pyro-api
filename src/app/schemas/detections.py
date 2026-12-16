@@ -72,6 +72,7 @@ class DetectionCreate(BaseModel):
     shift_x: Optional[float] = None
     shift_y: Optional[float] = None
     shift_score: Optional[float] = None
+    shift_reference: Optional[str] = None
 
 
 class DetectionUrl(BaseModel):

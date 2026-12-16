@@ -817,3 +817,48 @@ async def test_update_pose_reference_image(
     )
     assert daily.json()["reference_image"] == reference
     assert not _stored(cam["organization_id"], old_reference)
+
+
+@pytest.mark.asyncio
+async def test_replaced_reference_is_kept_while_shifts_cite_it(
+    async_client: AsyncClient,
+    camera_session: AsyncSession,
+    pose_session: AsyncSession,
+    mock_img: bytes,
+):
+    """Shifts measured from a reference stay readable after a calibration: the old image is kept while cited"""
+    cam = pytest.camera_table[0]
+    org = cam["organization_id"]
+    cam_auth = pytest.get_token(cam["id"], ["camera"], org)
+    admin = pytest.user_table[0]
+    admin_auth = pytest.get_token(admin["id"], admin["role"].split(), admin["organization_id"])
+
+    old = (
+        await async_client.patch("/poses/1/image", files={"file": ("a.jpg", mock_img, "image/jpeg")}, headers=cam_auth)
+    ).json()["reference_image"]
+    detection = await async_client.post(
+        "/detections",
+        data={
+            "pose_id": 1,
+            "bboxes": "[(0.1,0.1,0.2,0.2,0.9)]",
+            "shift_x": "0.01",
+            "shift_y": "0",
+            "shift_score": "0.9",
+            "shift_reference": old,
+        },
+        files={"file": ("d.jpg", mock_img + b"alert", "image/jpeg")},
+        headers=cam_auth,
+    )
+    assert detection.status_code == 201, detection.text
+    await async_client.patch(
+        "/poses/1/reference_image", files={"file": ("ref.jpg", mock_img + b"ref", "image/jpeg")}, headers=admin_auth
+    )
+    await async_client.patch(
+        "/poses/1/image", files={"file": ("b.jpg", mock_img + b"next", "image/jpeg")}, headers=cam_auth
+    )
+    # Neither the pose image nor its reference any more, but a shift was measured from it
+    assert _stored(org, old)
+
+    response = await async_client.delete(f"/detections/{detection.json()['id']}", headers=admin_auth)
+    assert response.status_code == 200, response.text
+    assert not _stored(org, old)

@@ -265,9 +265,12 @@ async def delete_camera(
         references: Any = select(Pose.reference_image).where(
             Pose.camera_id == camera_id, cast(Any, Pose.reference_image).is_not(None)
         )
-        frames: Any = select(Detection.bucket_key, Detection.crop_bucket_key, Detection.native_crop_bucket_key).where(
-            Detection.camera_id == camera_id
-        )
+        frames: Any = select(
+            Detection.bucket_key,
+            Detection.crop_bucket_key,
+            Detection.native_crop_bucket_key,
+            Detection.shift_reference,
+        ).where(Detection.camera_id == camera_id)
         bucket_keys.extend((await session.exec(images)).all())
         bucket_keys.extend(key for key in (await session.exec(references)).all() if key not in bucket_keys)
         for detection_keys in (await session.exec(frames)).all():

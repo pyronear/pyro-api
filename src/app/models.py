@@ -92,6 +92,7 @@ class Detection(SQLModel, table=True):
     __table_args__ = (
         Index("ix_detections_sequence_id_created_at", "sequence_id", "created_at"),
         Index("ix_detections_bucket_key", "bucket_key"),
+        Index("ix_detections_shift_reference", "shift_reference"),
         Index(
             "ix_detections_unassigned_camera_pose_created_at",
             "camera_id",
@@ -118,10 +119,11 @@ class Detection(SQLModel, table=True):
         nullable=False,
         description="UTC timestamp of when the image was captured on-device. Defaults to created_at when unknown.",
     )
-    # Camera shift measured on the device: offset of the frame from the reference image of the pose, relative to the frame width and height, and the registration score. All or none.
+    # Camera shift measured on the device: offset of the frame from the reference image of the pose, relative to the frame width and height, the registration score and the key of the reference image it was measured from (kept in storage while cited). All or none.
     shift_x: Union[float, None] = Field(default=None, nullable=True)
     shift_y: Union[float, None] = Field(default=None, nullable=True)
     shift_score: Union[float, None] = Field(default=None, nullable=True)
+    shift_reference: Union[str, None] = Field(default=None, nullable=True)
 
 
 # sequences.validation_status values — the single source of truth (enforced by a DB CHECK

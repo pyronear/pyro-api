@@ -1308,6 +1308,7 @@ async def test_create_detection_sequence_flow_direct(detection_session: AsyncSes
         shift_x=None,
         shift_y=None,
         shift_score=None,
+        shift_reference=None,
         detections=detections,
         sequences=sequences,
         cameras=cameras,
@@ -1349,6 +1350,7 @@ async def test_create_detection_sequence_flow_direct(detection_session: AsyncSes
         shift_x=None,
         shift_y=None,
         shift_score=None,
+        shift_reference=None,
         detections=detections,
         sequences=sequences,
         cameras=cameras,
@@ -3012,6 +3014,7 @@ async def test_create_detection_stores_camera_shift(
             "shift_x": "0.0125",
             "shift_y": "-0.004",
             "shift_score": "0.83",
+            "shift_reference": f"{pytest.camera_table[0]['id']}-20261201120000-abcd1234.jpg",
         },
         files={"file": ("logo.png", mock_img, "image/png")},
         headers=auth,
@@ -3020,7 +3023,11 @@ async def test_create_detection_stores_camera_shift(
     res = await detection_session.exec(select(Detection).where(Detection.bucket_key == response.json()["bucket_key"]))
     rows = res.all()
     assert len(rows) == 2
-    assert all((row.shift_x, row.shift_y, row.shift_score) == (0.0125, -0.004, 0.83) for row in rows)
+    reference = f"{pytest.camera_table[0]['id']}-20261201120000-abcd1234.jpg"
+    assert all(
+        (row.shift_x, row.shift_y, row.shift_score, row.shift_reference) == (0.0125, -0.004, 0.83, reference)
+        for row in rows
+    )
 
 
 @pytest.mark.parametrize(
@@ -3028,8 +3035,11 @@ async def test_create_detection_stores_camera_shift(
     [
         {"shift_x": "0.01"},
         {"shift_x": "0.01", "shift_y": "0.01"},
-        {"shift_x": "1.5", "shift_y": "0", "shift_score": "0.9"},
-        {"shift_x": "nan", "shift_y": "0", "shift_score": "0.9"},
+        {"shift_x": "0.01", "shift_y": "0", "shift_score": "0.9"},
+        {"shift_x": "1.5", "shift_y": "0", "shift_score": "0.9", "shift_reference": "1-20261201120000-abcd1234.jpg"},
+        {"shift_x": "nan", "shift_y": "0", "shift_score": "0.9", "shift_reference": "1-20261201120000-abcd1234.jpg"},
+        # another camera's image
+        {"shift_x": "0.01", "shift_y": "0", "shift_score": "0.9", "shift_reference": "2-20261201120000-abcd1234.jpg"},
     ],
 )
 @pytest.mark.asyncio
