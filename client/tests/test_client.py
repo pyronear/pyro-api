@@ -263,14 +263,18 @@ def test_cam_workflow(cam_token, cam_pose_id, mock_img):
     return detection_id
 
 
-def test_agent_workflow(test_cam_workflow, agent_token, cam_pose_id):
+def test_agent_workflow(test_cam_workflow, agent_token, cam_token, cam_pose_id, mock_img):
     # Agent workflow
     agent_client = Client(agent_token, "http://localhost:5050", timeout=10)
     response = agent_client.fetch_latest_sequences().json()
     assert len(response) == 1
     response = agent_client.label_sequence(response[0]["id"], "wildfire_smoke")
     assert response.status_code == 200, response.__dict__
-    # The pose has a reference image since its first pose image (test_update_pose_image_camera)
+    # A point is placed on the pose reference image, set by the first pose image
+    assert (
+        Client(cam_token, "http://localhost:5050", timeout=10).update_pose_image(cam_pose_id, mock_img).status_code
+        == 200
+    )
     response = agent_client.create_occlusion_mask(pose_id=cam_pose_id, x=0.5, y=0.4)
     assert response.status_code == 201, response.__dict__
     response = agent_client.delete_occlusion_mask(mask_id=response.json()["id"])  # occlusion mask deletion
