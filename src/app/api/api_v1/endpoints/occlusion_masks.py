@@ -2,7 +2,6 @@
 
 # This program is licensed under the Apache License 2.0.
 # See LICENSE or go to <https://www.apache.org/licenses/LICENSE-2.0> for full license details.
-import re
 from typing import cast
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Path, Security, status
@@ -21,23 +20,22 @@ from app.schemas.login import TokenPayload
 from app.schemas.occlusion_masks import (
     OcclusionMaskCreate,
     OcclusionMaskRead,
+    OcclusionMaskStored,
     OcclusionMaskUpdate,
+    OcclusionPoint,
 )
 from app.services.telemetry import telemetry_client
 
 router = APIRouter()
 
-FLOAT_PATTERN = r"(0?\.[0-9]{1,3}|0|1)"
-MASK_PATTERN = rf"^\({FLOAT_PATTERN},{FLOAT_PATTERN},{FLOAT_PATTERN},{FLOAT_PATTERN}\)$"
-mask_regex = re.compile(MASK_PATTERN)
 
-
-def validate_mask(mask: str) -> None:
-    if not mask_regex.match(mask):
+def reference_of(pose: Pose) -> str:
+    """The point is placed on the reference image of the pose: there must be one"""
+    if pose.reference_image is None:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail=("Invalid mask format. Expected: (xmin, ymin, xmax, ymax) with float values in [0,1]."),
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="The pose has no reference image yet."
         )
+    return pose.reference_image
 
 
 @router.post(
@@ -55,9 +53,6 @@ async def create_mask(
         scopes=[UserRole.ADMIN, UserRole.AGENT],
     ),
 ) -> OcclusionMaskRead:
-    # Validate mask format
-    validate_mask(payload.mask)
-
     pose = cast(Pose, await poses.get(payload.pose_id, strict=True))
     camera = cast(Camera, await cameras.get(pose.camera_id, strict=True))
 
@@ -70,7 +65,7 @@ async def create_mask(
         properties={"pose_id": payload.pose_id},
     )
 
-    db_obj = await masks.create(payload)
+    db_obj = await masks.create(OcclusionMaskStored(**payload.model_dump(), reference_image=reference_of(pose)))
     return OcclusionMaskRead(**db_obj.model_dump())
 
 
@@ -112,7 +107,7 @@ async def get_mask(
 )
 async def update_mask(
     mask_id: int = Path(..., gt=0),
-    payload: OcclusionMaskUpdate = Body(...),
+    payload: OcclusionPoint = Body(...),
     masks: OcclusionMaskCRUD = Depends(get_occlusion_mask_crud),
     poses: PoseCRUD = Depends(get_pose_crud),
     cameras: CameraCRUD = Depends(get_camera_crud),
@@ -121,9 +116,6 @@ async def update_mask(
         scopes=[UserRole.ADMIN, UserRole.AGENT],
     ),
 ) -> OcclusionMaskRead:
-    # Validate mask format
-    validate_mask(payload.mask)
-
     mask = cast(OcclusionMask, await masks.get(mask_id, strict=True))
     pose = cast(Pose, await poses.get(mask.pose_id, strict=True))
     camera = cast(Camera, await cameras.get(pose.camera_id, strict=True))
@@ -137,7 +129,10 @@ async def update_mask(
         properties={"mask_id": mask_id},
     )
 
-    db_obj = await masks.update(mask_id, payload)
+    # A moved point is placed on the current reference image of the pose
+    db_obj = await masks.update(
+        mask_id, OcclusionMaskUpdate(**payload.model_dump(), reference_image=reference_of(pose))
+    )
     return OcclusionMaskRead(**db_obj.model_dump())
 
 

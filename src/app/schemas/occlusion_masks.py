@@ -7,32 +7,36 @@ from datetime import datetime
 
 from pydantic import BaseModel, Field
 
-__all__ = ["OcclusionMaskCreate", "OcclusionMaskRead", "OcclusionMaskUpdate"]
+__all__ = [
+    "OcclusionMaskCreate",
+    "OcclusionMaskRead",
+    "OcclusionMaskStored",
+    "OcclusionMaskUpdate",
+    "OcclusionPoint",
+]
 
 
-class OcclusionMaskCreate(BaseModel):
+class OcclusionPoint(BaseModel):
+    x: float = Field(..., ge=0, le=1, description="relative x of the source on the reference image of the pose")
+    y: float = Field(..., ge=0, le=1, description="relative y of the source on the reference image of the pose")
+
+
+class OcclusionMaskCreate(OcclusionPoint):
     pose_id: int = Field(..., gt=0, description="ID of the pose")
-    mask: str = Field(
-        ...,
-        min_length=2,
-        max_length=255,
-        description="string representation of tuple where each tuple is a relative coordinate in order xmin, ymin, xmax, ymax",
-        json_schema_extra={"examples": ["(0.1,0.1,0.9,0.9)"]},
-    )
 
 
-class OcclusionMaskUpdate(BaseModel):
-    mask: str = Field(
-        ...,
-        min_length=2,
-        max_length=255,
-        description="string representation of tuple where each tuple is a relative coordinate in order xmin, ymin, xmax, ymax",
-        json_schema_extra={"examples": ["(0.1,0.1,0.9,0.9)"]},
-    )
+class OcclusionMaskStored(OcclusionMaskCreate):
+    reference_image: str
+
+
+class OcclusionMaskUpdate(OcclusionPoint):
+    reference_image: str
 
 
 class OcclusionMaskRead(BaseModel):
     id: int
     pose_id: int
-    mask: str
+    x: float
+    y: float
+    reference_image: str = Field(..., description="bucket key of the pose reference image the point was placed on")
     created_at: datetime
