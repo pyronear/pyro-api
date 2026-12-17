@@ -10,12 +10,12 @@ from sqlmodel.ext.asyncio.session import AsyncSession
 
 from app.crud.base import BaseCRUD
 from app.models import OcclusionMask
-from app.schemas.occlusion_masks import OcclusionMaskCreate, OcclusionMaskUpdate
+from app.schemas.occlusion_masks import OcclusionMaskStored, OcclusionMaskUpdate
 
 __all__ = ["OcclusionMaskCRUD"]
 
 
-class OcclusionMaskCRUD(BaseCRUD[OcclusionMask, OcclusionMaskCreate, OcclusionMaskUpdate]):
+class OcclusionMaskCRUD(BaseCRUD[OcclusionMask, OcclusionMaskStored, OcclusionMaskUpdate]):
     def __init__(self, session: AsyncSession) -> None:
         super().__init__(session, OcclusionMask)
 
