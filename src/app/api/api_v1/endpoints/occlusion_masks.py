@@ -8,11 +8,12 @@ from fastapi import APIRouter, Body, Depends, HTTPException, Path, Security, sta
 
 from app.api.dependencies import (
     get_camera_crud,
+    get_detection_crud,
     get_jwt,
     get_occlusion_mask_crud,
     get_pose_crud,
 )
-from app.crud import CameraCRUD
+from app.crud import CameraCRUD, DetectionCRUD
 from app.crud.crud_occlusion_mask import OcclusionMaskCRUD
 from app.crud.crud_pose import PoseCRUD
 from app.models import Camera, OcclusionMask, Pose, UserRole
@@ -24,6 +25,7 @@ from app.schemas.occlusion_masks import (
     OcclusionMaskUpdate,
     OcclusionPoint,
 )
+from app.services.images import delete_unreferenced_image
 from app.services.telemetry import telemetry_client
 
 router = APIRouter()
@@ -111,6 +113,7 @@ async def update_mask(
     masks: OcclusionMaskCRUD = Depends(get_occlusion_mask_crud),
     poses: PoseCRUD = Depends(get_pose_crud),
     cameras: CameraCRUD = Depends(get_camera_crud),
+    detections: DetectionCRUD = Depends(get_detection_crud),
     token_payload: TokenPayload = Security(
         get_jwt,
         scopes=[UserRole.ADMIN, UserRole.AGENT],
@@ -130,9 +133,12 @@ async def update_mask(
     )
 
     # A moved point is placed on the current reference image of the pose
+    previous_reference = mask.reference_image
     db_obj = await masks.update(
         mask_id, OcclusionMaskUpdate(**payload.model_dump(), reference_image=reference_of(pose))
     )
+    if previous_reference != db_obj.reference_image:
+        await delete_unreferenced_image(camera.organization_id, previous_reference, cameras, poses, detections)
     return OcclusionMaskRead(**db_obj.model_dump())
 
 
@@ -146,6 +152,7 @@ async def delete_mask(
     masks: OcclusionMaskCRUD = Depends(get_occlusion_mask_crud),
     poses: PoseCRUD = Depends(get_pose_crud),
     cameras: CameraCRUD = Depends(get_camera_crud),
+    detections: DetectionCRUD = Depends(get_detection_crud),
     token_payload: TokenPayload = Security(
         get_jwt,
         scopes=[UserRole.ADMIN, UserRole.AGENT],
@@ -164,4 +171,6 @@ async def delete_mask(
         properties={"mask_id": mask_id},
     )
 
+    reference = mask.reference_image  # read before the commit expires the row
     await masks.delete(mask_id)
+    await delete_unreferenced_image(camera.organization_id, reference, cameras, poses, detections)
