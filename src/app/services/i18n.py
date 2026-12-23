@@ -19,6 +19,7 @@ _tz_finder = TimezoneFinder()
 _COUNTRY_BY_TZ: Dict[str, str] = {tz: country for country, tzs in pytz.country_timezones.items() for tz in tzs}
 
 _FRENCH_COUNTRIES = {"FR", "BE", "LU", "MC", "GF", "GP", "MQ", "RE", "YT", "NC", "PF", "PM", "WF"}
+_ITALIAN_COUNTRIES = {"IT", "SM", "VA"}
 _SPANISH_COUNTRIES = {
     "ES",
     "CL",
@@ -53,6 +54,12 @@ _STRINGS: Dict[str, Dict[str, str]] = {
         "site": "Nombre del sitio afectado",
         "azimuth": "Acimut de detección",
         "link": "Ver la alerta en detalle en la plataforma Pyronear",
+    },
+    "it": {
+        "title": "È stato rilevato un incendio!",
+        "site": "Nome del sito interessato",
+        "azimuth": "Azimut di rilevamento",
+        "link": "Visualizza l'allarme in dettaglio sulla piattaforma Pyronear",
     },
     "en": {
         "title": "A fire has been detected!",
@@ -90,6 +97,8 @@ def _resolve_locale(lat: float, lon: float) -> tuple[ZoneInfo, Dict[str, str]]:
         lang = "fr"
     elif country in _SPANISH_COUNTRIES:
         lang = "es"
+    elif country in _ITALIAN_COUNTRIES:
+        lang = "it"
     else:
         lang = "en"
     return ZoneInfo(tz_name), _STRINGS[lang]
