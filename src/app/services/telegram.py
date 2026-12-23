@@ -54,5 +54,24 @@ class TelegramClient:
 
         return response
 
+    def notify_photo(self, channel_id: str, message: str, photo: bytes) -> requests.Response:
+        """Send a JPEG picture with the message as its caption, or the message alone if Telegram refuses the picture"""
+        if not self.is_enabled:
+            raise AssertionError("Telegram notifications are not enabled")
+        try:
+            response = requests.post(
+                f"{self.BASE_URL.format(token=self.token)}/sendPhoto",
+                data={"chat_id": channel_id, "caption": message},
+                files={"photo": ("alert.jpg", photo, "image/jpeg")},
+                timeout=15,
+            )
+            if response.status_code == 200:
+                return response
+            logger.error(f"Failed to send photo to Telegram: {response.text}")
+        except requests.ConnectionError:
+            # The type only: the message of these exceptions holds the URL, hence the token
+            logger.error("Failed to send photo to Telegram: connection error")
+        return self.notify(channel_id, message)
+
 
 telegram_client = TelegramClient(token=settings.TELEGRAM_TOKEN)
