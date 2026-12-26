@@ -171,7 +171,7 @@ async def _notify_for_sequence(sequence_id: int, organization_id: int, alert_id:
             base_url = settings.PLATFORM_URL.rstrip("/")
             platform_url = f"{base_url}/alert/{alert_id}" if alert_id is not None else f"{base_url}/"
             message = build_alert_message(
-                camera.lat, camera.lon, det.created_at, camera.name, sequence_.sequence_azimuth, platform_url
+                camera.lat, camera.lon, det.recorded_at, camera.name, sequence_.sequence_azimuth, platform_url
             )
 
             if telegram_client.is_enabled and org is not None and org.telegram_id:
