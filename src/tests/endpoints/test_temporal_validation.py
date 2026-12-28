@@ -4,7 +4,7 @@
 # See LICENSE or go to <https://www.apache.org/licenses/LICENSE-2.0> for full license details.
 
 import asyncio
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Any, cast
 from unittest.mock import AsyncMock, Mock
 
@@ -1196,6 +1196,36 @@ async def test_notification_channel_failures_never_abort_the_job(detection_sessi
     webhook.assert_awaited_once()
     telegram.assert_called_once()
     slack.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_notification_shows_the_capture_time(detection_session: AsyncSession, monkeypatch):
+    """Frames uploaded late (network outage) are announced at their capture time, as on the platform."""
+    from app.models import Camera, Organization
+
+    seq = await _seed_sequence(detection_session, 5)
+    camera = await detection_session.get(Camera, seq.camera_id)
+    org = await detection_session.get(Organization, 1)
+    assert camera is not None
+    assert org is not None
+    camera.lat, camera.lon = 43.3, 5.4
+    org.telegram_id = "tg"
+    org.slack_hook = "http://example.com/hook"
+    detection_session.add_all([camera, org])
+    capture: Any = update(Detection).where(cast(Any, Detection.sequence_id) == seq.id)
+    await detection_session.exec(capture.values(recorded_at=datetime(2026, 8, 17, 15, 1, 59)))
+    await detection_session.commit()
+
+    telegram, slack = Mock(), Mock()
+    monkeypatch.setattr(validation_service.telegram_client, "is_enabled", True)
+    monkeypatch.setattr(validation_service.telegram_client, "notify", telegram)
+    monkeypatch.setattr(validation_service.slack_client, "is_enabled", True)
+    monkeypatch.setattr(validation_service.slack_client, "notify", slack)
+
+    await _notify_for_sequence(cast(int, seq.id), 1, alert_id=None)
+
+    assert "2026-08-17 17:01:59" in telegram.call_args.args[1]
+    assert "2026-08-17 17:01:59" in slack.call_args.args[2]
 
 
 @pytest.mark.asyncio

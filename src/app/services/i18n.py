@@ -107,14 +107,14 @@ def _resolve_locale(lat: float, lon: float) -> tuple[ZoneInfo, Dict[str, str]]:
 def build_alert_message(
     lat: float,
     lon: float,
-    created_at: datetime,
+    recorded_at: datetime,
     camera_name: str,
     azimuth: Union[float, None],
     url: str,
 ) -> AlertMessage:
     """Build the alert notification, localized to the camera's timezone and country language."""
     tz, strings = _resolve_locale(lat, lon)
-    local_dt = created_at.replace(tzinfo=ZoneInfo("UTC")).astimezone(tz)
+    local_dt = recorded_at.replace(tzinfo=ZoneInfo("UTC")).astimezone(tz)
     return AlertMessage(
         title=strings["title"],
         local_time=local_dt.strftime("%Y-%m-%d %H:%M:%S"),
