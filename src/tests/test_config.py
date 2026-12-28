@@ -49,3 +49,25 @@ def test_settings_accept_valid_sequence_windows(caplog):
     with caplog.at_level(logging.WARNING, logger="uvicorn.error"):
         Settings(SEQUENCE_CONTINUITY_SECONDS=120, SEQUENCE_RELAXATION_SECONDS=7200)
     assert "continuity frames" not in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        (None, False),
+        ("", False),
+        ("   ", False),
+        ("false", False),
+        ("FALSE", False),
+        ("0", False),
+        ("true", True),
+        ("TRUE", True),
+        ("1", True),
+    ],
+)
+def test_settings_debug_defaults_false_and_parses_env(monkeypatch, raw, expected):
+    if raw is None:
+        monkeypatch.delenv("DEBUG", raising=False)
+    else:
+        monkeypatch.setenv("DEBUG", raw)
+    assert Settings().DEBUG is expected

@@ -176,7 +176,14 @@ class Settings(BaseSettings):
             return None
         return v
 
-    DEBUG: bool = os.environ.get("DEBUG", "").lower() != "false"
+    DEBUG: bool = False
+
+    @field_validator("DEBUG", mode="before")
+    @classmethod
+    def debug_can_be_blank(cls, v: object) -> object:
+        if isinstance(v, str) and v.strip() == "":
+            return False
+        return v
     LOGO_URL: str = ""
     PROMETHEUS_ENABLED: bool = os.getenv("PROMETHEUS_ENABLED", "").lower() == "true"
 
