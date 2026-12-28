@@ -11,6 +11,7 @@ from ast import literal_eval
 from datetime import datetime, timedelta
 from typing import AbstractSet, Any, Dict, List, Optional, Set, Tuple, Union, cast
 
+import anyio
 from fastapi import (
     APIRouter,
     Depends,
@@ -69,7 +70,7 @@ from app.schemas.detections import (
 from app.schemas.login import TokenPayload
 from app.schemas.sequences import SequenceUpdate
 from app.services.cones import resolve_cone
-from app.services.images import delete_unreferenced_crop, delete_unreferenced_image
+from app.services.images import delete_objects, delete_unreferenced_crop, delete_unreferenced_image
 from app.services.overlap import compute_overlap_async, haversine_km
 from app.services.sequence_confidence import max_conf_from_bboxes
 from app.services.storage import s3_service, upload_file
@@ -96,6 +97,57 @@ def _parse_bbox(bbox_str: str) -> Tuple[float, float, float, float, float]:
     if not isinstance(bbox, tuple) or len(bbox) != 5:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Invalid bbox format.")
     return cast(Tuple[float, float, float, float, float], bbox)
+
+
+async def _upload_detection_media(
+    file: UploadFile,
+    crops: List[UploadFile],
+    native_crops: List[UploadFile],
+    bbox_count: int,
+    organization_id: int,
+    camera_id: int,
+) -> Tuple[str, List[Optional[str]], List[Optional[str]]]:
+    bucket_key: Optional[str] = None
+    crop_bucket_keys: List[Optional[str]] = [None] * bbox_count
+    native_crop_bucket_keys: List[Optional[str]] = [None] * bbox_count
+    uploaded_keys: List[str] = []
+
+    async def _upload_frame() -> None:
+        nonlocal bucket_key
+        key = await upload_file(file, organization_id, camera_id)
+        uploaded_keys.append(key)
+        bucket_key = key
+
+    async def _upload_crop(idx: int, crop: UploadFile) -> None:
+        # Prefix with the bbox index so byte-identical crops in the same request still get
+        # distinct keys. Two requests in the same second can still share one: see delete_unreferenced_crop.
+        key = await upload_file(crop, organization_id, camera_id, key_prefix=f"crop_{idx}_")
+        uploaded_keys.append(key)
+        crop_bucket_keys[idx] = key
+
+    async def _upload_native_crop(idx: int, native_crop: UploadFile) -> None:
+        key = await upload_file(native_crop, organization_id, camera_id, key_prefix=f"native_crop_{idx}_")
+        uploaded_keys.append(key)
+        native_crop_bucket_keys[idx] = key
+
+    try:
+        async with anyio.create_task_group() as tg:
+            tg.start_soon(_upload_frame)
+            for idx, crop in enumerate(crops):
+                tg.start_soon(_upload_crop, idx, crop)
+            for idx, native_crop in enumerate(native_crops):
+                tg.start_soon(_upload_native_crop, idx, native_crop)
+    except BaseException as exc:
+        if uploaded_keys:
+            with anyio.CancelScope(shield=True):
+                await delete_objects(organization_id, uploaded_keys)
+        if isinstance(exc, BaseExceptionGroup):
+            for sub_exc in exc.exceptions:
+                if isinstance(sub_exc, HTTPException):
+                    raise sub_exc from exc
+        raise
+
+    return cast(str, bucket_key), crop_bucket_keys, native_crop_bucket_keys
 
 
 def _bboxes_overlap(
@@ -767,20 +819,15 @@ async def create_detection(
         await detections.session.commit()
         return DetectionRead(**continuity_dets[0].model_dump())
 
-    # Upload media
-    bucket_key = await upload_file(file, token_payload.organization_id, token_payload.sub)
-    crop_bucket_keys: List[Optional[str]] = [None] * len(bbox_strings)
-    for idx, crop in enumerate(crops):
-        # Prefix with the bbox index so byte-identical crops in the same request still get
-        # distinct keys. Two requests in the same second can still share one: see delete_unreferenced_crop.
-        crop_bucket_keys[idx] = await upload_file(
-            crop, token_payload.organization_id, token_payload.sub, key_prefix=f"crop_{idx}_"
-        )
-    native_crop_bucket_keys: List[Optional[str]] = [None] * len(bbox_strings)
-    for idx, native_crop in enumerate(native_crops):
-        native_crop_bucket_keys[idx] = await upload_file(
-            native_crop, token_payload.organization_id, token_payload.sub, key_prefix=f"native_crop_{idx}_"
-        )
+    # Upload media concurrently; clean up any already-uploaded objects if one upload fails.
+    bucket_key, crop_bucket_keys, native_crop_bucket_keys = await _upload_detection_media(
+        file,
+        crops,
+        native_crops,
+        len(bbox_strings),
+        token_payload.organization_id,
+        token_payload.sub,
+    )
 
     # Keep media I/O outside the lock; serialize matching and every write for this pose.
     await sequences.lock_pose(pose_id)

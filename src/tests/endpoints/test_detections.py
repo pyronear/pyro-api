@@ -7,6 +7,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Union
 from unittest.mock import AsyncMock, patch
 
+import anyio
 import pytest  # type: ignore
 from botocore.exceptions import ClientError, EndpointConnectionError
 from fastapi import HTTPException, UploadFile
@@ -3059,3 +3060,107 @@ async def test_create_detection_rejects_invalid_camera_shift(
         headers=auth,
     )
     assert response.status_code == 422, response.text
+
+
+@pytest.mark.asyncio
+async def test_create_detection_uploads_media_concurrently(
+    async_client: AsyncClient, detection_session: AsyncSession, mock_img: bytes, monkeypatch
+):
+    """Frame, crops, and native crops are uploaded concurrently rather than sequentially."""
+    in_flight = 0
+    max_in_flight = 0
+    all_started = anyio.Event()
+
+    async def fake_upload_file(
+        file: UploadFile, organization_id: int, camera_id: int, key_prefix: str = ""
+    ) -> str:
+        nonlocal in_flight, max_in_flight
+        in_flight += 1
+        max_in_flight = max(max_in_flight, in_flight)
+        if in_flight == 5:
+            all_started.set()
+        with anyio.fail_after(2):
+            await all_started.wait()
+        in_flight -= 1
+        return f"{key_prefix}{file.filename}"
+
+    monkeypatch.setattr(detections_api, "upload_file", fake_upload_file)
+
+    cam = pytest.camera_table[1]
+    response = await async_client.post(
+        "/detections",
+        data={
+            "pose_id": 3,
+            "bboxes": "[(0.1,0.1,0.2,0.2,0.9),(0.6,0.6,0.7,0.7,0.8)]",
+            "native_crop_windows": "[(0.05,0.05,0.25,0.25),(0.55,0.55,0.75,0.75)]",
+        },
+        files=[
+            ("file", ("frame.jpg", mock_img, "image/jpeg")),
+            ("crop", ("crop0.jpg", mock_img, "image/jpeg")),
+            ("crop", ("crop1.jpg", mock_img, "image/jpeg")),
+            ("native_crop", ("native0.jpg", mock_img, "image/jpeg")),
+            ("native_crop", ("native1.jpg", mock_img, "image/jpeg")),
+        ],
+        headers=pytest.get_token(cam["id"], ["camera"], cam["organization_id"]),
+    )
+    assert response.status_code == 201, response.text
+    assert max_in_flight == 5
+
+    res = await detection_session.exec(select(Detection).where(Detection.bucket_key == "frame.jpg"))
+    rows = sorted(res.all(), key=lambda r: r.crop_bucket_key or "")
+    assert len(rows) == 2
+    assert [(r.crop_bucket_key, r.native_crop_bucket_key) for r in rows] == [
+        ("crop_0_crop0.jpg", "native_crop_0_native0.jpg"),
+        ("crop_1_crop1.jpg", "native_crop_1_native1.jpg"),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_create_detection_cleans_up_uploaded_objects_on_partial_upload_failure(
+    async_client: AsyncClient, detection_session: AsyncSession, mock_img: bytes, monkeypatch
+):
+    """If one upload fails, already-uploaded S3 objects are deleted and the HTTP error is preserved."""
+    deleted_calls: List[tuple[int, List[str]]] = []
+    ready_to_fail = anyio.Event()
+    succeeded = 0
+
+    async def fake_upload_file(
+        file: UploadFile, organization_id: int, camera_id: int, key_prefix: str = ""
+    ) -> str:
+        nonlocal succeeded
+        if key_prefix == "native_crop_0_":
+            with anyio.fail_after(2):
+                await ready_to_fail.wait()
+            raise HTTPException(status_code=500, detail="Failed upload")
+        key = f"{key_prefix}{file.filename}"
+        succeeded += 1
+        if succeeded == 2:
+            ready_to_fail.set()
+        return key
+
+    async def fake_delete_objects(organization_id: int, bucket_keys: List[str]) -> None:  # ruff:ignore[unused-async]
+        deleted_calls.append((organization_id, sorted(bucket_keys)))
+
+    monkeypatch.setattr(detections_api, "upload_file", fake_upload_file)
+    monkeypatch.setattr(detections_api, "delete_objects", fake_delete_objects)
+
+    cam = pytest.camera_table[1]
+    response = await async_client.post(
+        "/detections",
+        data={
+            "pose_id": 3,
+            "bboxes": "[(0.1,0.1,0.2,0.2,0.9)]",
+            "native_crop_windows": "[(0.05,0.05,0.25,0.25)]",
+        },
+        files=[
+            ("file", ("frame.jpg", mock_img, "image/jpeg")),
+            ("crop", ("crop0.jpg", mock_img, "image/jpeg")),
+            ("native_crop", ("native0.jpg", mock_img, "image/jpeg")),
+        ],
+        headers=pytest.get_token(cam["id"], ["camera"], cam["organization_id"]),
+    )
+    assert response.status_code == 500, response.text
+    assert response.json()["detail"] == "Failed upload"
+    assert deleted_calls == [(cam["organization_id"], ["crop_0_crop0.jpg", "frame.jpg"])]
+    res = await detection_session.exec(select(Detection).where(Detection.bucket_key == "frame.jpg"))
+    assert res.all() == []
