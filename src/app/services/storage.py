@@ -76,6 +76,10 @@ class S3Bucket:
             logger.warning(e)
             return False
 
+    def download_file(self, bucket_key: str) -> bytes:
+        """Read the content of a file of the bucket"""
+        return self._s3.get_object(Bucket=self.name, Key=bucket_key)["Body"].read()
+
     def upload_file(self, bucket_key: str, file_binary: BinaryIO) -> bool:
         """Upload a file to bucket and return whether the upload succeeded"""
         # https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/s3.html#S3.Bucket.upload_fileobj

@@ -4,7 +4,7 @@ import io
 from ast import literal_eval
 from collections import Counter
 from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, List, Union
+from typing import Any, Dict, List, Tuple, Union
 from unittest.mock import AsyncMock, patch
 
 import pytest  # type: ignore
@@ -1136,12 +1136,13 @@ async def test_create_detection_triggers_telegram_notifications(
         await asyncio.sleep(0)
         calls["webhooks"].append(url)
 
-    def fake_telegram_notify(channel_id: str, message: str) -> None:
+    def fake_telegram_notify_photo(channel_id: str, message: str, photo: bytes) -> None:
+        assert photo.startswith(b"\xff\xd8")  # JPEG, although the frame was uploaded as PNG
         calls["telegram"].append(channel_id)
 
     monkeypatch.setattr(validation_service, "dispatch_webhook", fake_dispatch_webhook)
     monkeypatch.setattr(telegram_client, "is_enabled", True)
-    monkeypatch.setattr(telegram_client, "notify", fake_telegram_notify)
+    monkeypatch.setattr(telegram_client, "notify_photo", fake_telegram_notify_photo)
 
     org = await detection_session.get(Organization, pytest.organization_table[0]["id"])
     assert org is not None
@@ -1169,6 +1170,19 @@ async def test_create_detection_triggers_telegram_notifications(
     await asyncio.gather(*validation_service._pending_notifications, return_exceptions=True)
     assert calls["webhooks"] == ["http://example.com/webhook-telegram"]
     assert calls["telegram"] == ["test-channel"]
+
+
+def test_telegram_alert_without_picture(monkeypatch):
+    """The alert is still sent, as text, when its frame can't be read"""
+    sent: List[Tuple[str, str]] = []
+
+    def unreachable_bucket(_: str) -> None:
+        raise ValueError("unable to access bucket")
+
+    monkeypatch.setattr(validation_service.s3_service, "get_bucket", unreachable_bucket)
+    monkeypatch.setattr(telegram_client, "notify", lambda channel_id, message: sent.append((channel_id, message)))
+    validation_service._notify_telegram("test-channel", "Fire!", 1, "missing.jpg", "[(0.1,0.1,0.2,0.2,0.9)]")
+    assert sent == [("test-channel", "Fire!")]
 
 
 @pytest.mark.asyncio

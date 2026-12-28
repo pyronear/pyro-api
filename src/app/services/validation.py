@@ -41,6 +41,7 @@ from app.models import (
     Camera,
     Sequence,
 )
+from app.services.annotation import annotate_frame
 from app.services.i18n import build_alert_message
 from app.services.risk import risk_service
 from app.services.slack import slack_client
@@ -136,6 +137,28 @@ async def _sequence_frames_and_roi(
     return total, kept, roi
 
 
+def _alert_photo(organization_id: int, bucket_key: str, bbox: str) -> Optional[bytes]:
+    """Frame of the detection with its box drawn, None when it can't be rendered: the alert then goes without it"""
+    # Imported lazily: the endpoints module imports services at module load.
+    from app.api.api_v1.endpoints.detections import _extract_bbox_strings, _parse_bbox
+
+    try:
+        bucket = s3_service.get_bucket(s3_service.resolve_bucket_name(organization_id))
+        xmin, ymin, xmax, ymax, _ = _parse_bbox(_extract_bbox_strings(bbox)[0])
+        return annotate_frame(bucket.download_file(bucket_key), (xmin, ymin, xmax, ymax))
+    except Exception as exc:  # ruff:ignore[blind-except] - best-effort: the picture must never prevent the alert
+        logger.warning("No picture for the notification of %s (%s)", bucket_key, exc)
+        return None
+
+
+def _notify_telegram(channel_id: str, message: str, organization_id: int, bucket_key: str, bbox: str) -> None:
+    photo = _alert_photo(organization_id, bucket_key, bbox)
+    if photo is None:
+        telegram_client.notify(channel_id, message)
+    else:
+        telegram_client.notify_photo(channel_id, message, photo)
+
+
 async def _notify_for_sequence(sequence_id: int, organization_id: int, alert_id: Optional[int]) -> None:
     """Best-effort notifications (webhooks, Telegram, Slack) for a freshly validated sequence.
 
@@ -176,7 +199,14 @@ async def _notify_for_sequence(sequence_id: int, organization_id: int, alert_id:
 
             if telegram_client.is_enabled and org is not None and org.telegram_id:
                 try:
-                    await to_thread.run_sync(telegram_client.notify, org.telegram_id, message.as_text())
+                    await to_thread.run_sync(
+                        _notify_telegram,
+                        org.telegram_id,
+                        message.as_text(),
+                        organization_id,
+                        det.bucket_key,
+                        det.bbox,
+                    )
                 except Exception as exc:  # ruff:ignore[blind-except] - best-effort: never let a Telegram failure block the rest
                     logger.warning("Telegram notification failed for sequence %s (%s)", sequence_id, exc)
 

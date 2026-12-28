@@ -1,6 +1,8 @@
 import os
+from types import SimpleNamespace
 
 import pytest
+import requests
 
 from app.core.config import settings
 from app.services.telegram import TelegramClient
@@ -25,6 +27,28 @@ def test_telegram_client():
             client.has_channel_access("invalid-channel-id")
         with pytest.raises(AssertionError, match="Telegram notifications are not enabled"):
             client.notify("invalid-channel-id", "test")
+        with pytest.raises(AssertionError, match="Telegram notifications are not enabled"):
+            client.notify_photo("invalid-channel-id", "test", b"")
+
+
+@pytest.mark.parametrize("failure", [None, "refused", "connection"])
+def test_telegram_notify_photo(monkeypatch, failure):
+    """A picture that can't be sent falls back to the text"""
+    methods = []
+
+    def fake_post(url: str, **_: object) -> SimpleNamespace:
+        method = url.rsplit("/", 1)[-1]
+        methods.append(method)
+        if method == "sendPhoto" and failure == "connection":
+            raise requests.ConnectionError
+        refused = method == "sendPhoto" and failure == "refused"
+        return SimpleNamespace(status_code=400 if refused else 200, text="")
+
+    monkeypatch.setattr(requests, "post", fake_post)
+    client = TelegramClient(None)
+    client.is_enabled, client.token = True, "token"
+    assert client.notify_photo("channel", "message", b"photo").status_code == 200
+    assert methods == (["sendPhoto"] if failure is None else ["sendPhoto", "sendMessage"])
 
 
 @pytest.mark.skipif(
