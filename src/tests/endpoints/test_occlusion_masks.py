@@ -2,20 +2,28 @@ from typing import Any, Dict, Union
 
 import pytest
 from httpx import AsyncClient
+from sqlmodel import text
 from sqlmodel.ext.asyncio.session import AsyncSession
+
+
+async def _set_reference(session: AsyncSession, pose_id: int, key: str) -> None:
+    await session.exec(text("UPDATE poses SET reference_image = :key WHERE id = :id").bindparams(key=key, id=pose_id))
+    await session.commit()
 
 
 @pytest.mark.parametrize(
     ("user_idx", "payload", "status_code", "status_detail"),
     [
-        (None, {"pose_id": 1, "mask": "(0.1,0.1,0.9,0.9)"}, 401, "Not authenticated"),
-        (2, {"pose_id": 1, "mask": "(0.1,0.1,0.9,0.9)"}, 403, "Incompatible token scope."),
-        (0, {"pose_id": 0, "mask": "(0.1,0.1,0.9,0.9)"}, 422, None),
-        (0, {"pose_id": 999, "mask": "(0.1,0.1,0.9,0.9)"}, 404, "Table Pose has no corresponding entry."),
-        (1, {"pose_id": 3, "mask": "(0.1,0.1,0.9,0.9)"}, 403, "Access forbidden."),  # agent org 1, camera org 2
-        (0, {"pose_id": 1, "mask": "invalid"}, 422, None),
-        (0, {"pose_id": 1, "mask": "(0.1,0.1,0.9,0.9)"}, 201, None),
-        (1, {"pose_id": 1, "mask": "(0.1,0.1,0.9,0.9)"}, 201, None),
+        (None, {"pose_id": 1, "x": 0.5, "y": 0.4}, 401, "Not authenticated"),
+        (2, {"pose_id": 1, "x": 0.5, "y": 0.4}, 403, "Incompatible token scope."),
+        (0, {"pose_id": 0, "x": 0.5, "y": 0.4}, 422, None),
+        (0, {"pose_id": 999, "x": 0.5, "y": 0.4}, 404, "Table Pose has no corresponding entry."),
+        (1, {"pose_id": 3, "x": 0.5, "y": 0.4}, 403, "Access forbidden."),  # agent org 1, camera org 2
+        (0, {"pose_id": 1, "x": 1.5, "y": 0.4}, 422, None),
+        (0, {"pose_id": 1, "x": 0.5}, 422, None),
+        (0, {"pose_id": 2, "x": 0.5, "y": 0.4}, 422, "The pose has no reference image yet."),
+        (0, {"pose_id": 1, "x": 0.5, "y": 0.4}, 201, None),
+        (1, {"pose_id": 1, "x": 0, "y": 1}, 201, None),
     ],
 )
 @pytest.mark.asyncio
@@ -34,6 +42,7 @@ async def test_create_occlusion_mask(
             pytest.user_table[user_idx]["role"].split(),
             pytest.user_table[user_idx]["organization_id"],
         )
+    await _set_reference(pose_session, 1, "1-ref.jpg")
 
     response = await async_client.post("/occlusion_masks", json=payload, headers=auth)
 
@@ -46,7 +55,8 @@ async def test_create_occlusion_mask(
         json_resp = response.json()
         assert "id" in json_resp
         assert json_resp["pose_id"] == payload["pose_id"]
-        assert json_resp["mask"] == payload["mask"]
+        assert (json_resp["x"], json_resp["y"]) == (payload["x"], payload["y"])
+        assert json_resp["reference_image"] == "1-ref.jpg"
         assert "created_at" in json_resp
 
 
@@ -90,21 +100,21 @@ async def test_get_occlusion_mask(
         json_resp = response.json()
         assert json_resp["id"] == mask_id
         assert "pose_id" in json_resp
-        assert "mask" in json_resp
-        assert "created_at" in json_resp
+        assert {"x", "y", "reference_image", "created_at"} <= json_resp.keys()
 
 
 @pytest.mark.parametrize(
     ("user_idx", "mask_id", "payload", "status_code", "status_detail"),
     [
-        (None, 1, {"mask": "(0.2,0.2,0.8,0.8)"}, 401, "Not authenticated"),
-        (2, 1, {"mask": "(0.2,0.2,0.8,0.8)"}, 403, "Incompatible token scope."),
-        (0, 0, {"mask": "(0.2,0.2,0.8,0.8)"}, 422, None),
-        (0, 999, {"mask": "(0.2,0.2,0.8,0.8)"}, 404, "Table OcclusionMask has no corresponding entry."),
-        (1, 4, {"mask": "(0.2,0.2,0.8,0.8)"}, 403, "Access forbidden."),  # agent org mismatch
-        (0, 1, {"mask": "bad_format"}, 422, None),
-        (0, 1, {"mask": "(0.2,0.2,0.8,0.8)"}, 200, None),
-        (1, 1, {"mask": "(0.3,0.3,0.7,0.7)"}, 200, None),
+        (None, 1, {"x": 0.2, "y": 0.3}, 401, "Not authenticated"),
+        (2, 1, {"x": 0.2, "y": 0.3}, 403, "Incompatible token scope."),
+        (0, 0, {"x": 0.2, "y": 0.3}, 422, None),
+        (0, 999, {"x": 0.2, "y": 0.3}, 404, "Table OcclusionMask has no corresponding entry."),
+        (1, 4, {"x": 0.2, "y": 0.3}, 403, "Access forbidden."),  # agent org mismatch
+        (0, 1, {"x": 0.2}, 422, None),
+        (0, 1, {"x": 0.2, "y": -0.1}, 422, None),
+        (0, 1, {"x": 0.2, "y": 0.3}, 200, None),
+        (1, 1, {"x": 0.3, "y": 0.35}, 200, None),
     ],
 )
 @pytest.mark.asyncio
@@ -125,6 +135,8 @@ async def test_update_occlusion_mask(
             pytest.user_table[user_idx]["organization_id"],
         )
 
+    # The pose was recalibrated since the point was placed: a moved point is placed on the new reference
+    await _set_reference(occlusion_mask_session, 1, "1-new-ref.jpg")
     response = await async_client.patch(f"/occlusion_masks/{mask_id}", json=payload, headers=auth)
 
     assert response.status_code == status_code, print(response.__dict__)
@@ -135,7 +147,8 @@ async def test_update_occlusion_mask(
     if response.status_code == 200:
         json_resp = response.json()
         assert json_resp["id"] == mask_id
-        assert json_resp["mask"] == payload["mask"]
+        assert (json_resp["x"], json_resp["y"]) == (payload["x"], payload["y"])
+        assert json_resp["reference_image"] == "1-new-ref.jpg"
 
 
 @pytest.mark.parametrize(

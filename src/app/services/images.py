@@ -8,8 +8,10 @@ from typing import Iterable
 
 from anyio import to_thread
 from botocore.exceptions import BotoCoreError, ClientError
+from sqlmodel import select
 
 from app.crud import CameraCRUD, DetectionCRUD, PoseCRUD
+from app.models import OcclusionMask
 from app.services.storage import s3_service
 
 __all__ = ["delete_objects", "delete_unreferenced_crop", "delete_unreferenced_image"]
@@ -33,8 +35,8 @@ async def delete_unreferenced_image(
     poses: PoseCRUD,
     detections: DetectionCRUD,
 ) -> None:
-    """Delete an image object once no camera, pose (image or reference image) or detection (frame or reference of
-    its shift) references its key, to call after the row update"""
+    """Delete an image object once no camera, pose (image or reference image), detection (frame or reference of
+    its shift) or occlusion mask (image its point was placed on) references its key, to call after the row update"""
     # A key only depends on the camera, the upload second and the content: the same frame sent as last image,
     # pose image or detection frame within one second is one object
     if (
@@ -43,6 +45,9 @@ async def delete_unreferenced_image(
         or await poses.fetch_all(filters=("reference_image", bucket_key), limit=1)
         or await detections.fetch_all(filters=("bucket_key", bucket_key), limit=1)
         or await detections.fetch_all(filters=("shift_reference", bucket_key), limit=1)
+        or (
+            await poses.session.exec(select(OcclusionMask.id).where(OcclusionMask.reference_image == bucket_key))
+        ).first()
     ):
         return
     _delete_object(organization_id, bucket_key)

@@ -318,16 +318,15 @@ class Client:
     def create_occlusion_mask(
         self,
         pose_id: int,
-        mask: str,
+        x: float,
+        y: float,
     ) -> Response:
-        """Create a create occlusion_mask for a pose
+        """Place an occlusion point on the source of a recurring false positive, in relative coordinates of the
+        pose reference image
 
-        >>> api_client.create_occlusion_mask(pose_id=1, mask="(0.1,0.1,0.9,0.9)")
+        >>> api_client.create_occlusion_mask(pose_id=1, x=0.42, y=0.61)
         """
-        payload: Dict[str, Any] = {
-            "pose_id": pose_id,
-            "mask": mask,
-        }
+        payload: Dict[str, Any] = {"pose_id": pose_id, "x": x, "y": y}
 
         return requests.post(
             urljoin(self._route_prefix, ClientRoute.OCCLUSION_MASKS_CREATE),
@@ -339,13 +338,14 @@ class Client:
     def patch_occlusion_mask(
         self,
         mask_id: int,
-        mask: str,
+        x: float,
+        y: float,
     ) -> Response:
-        """Update an occlusion mask
+        """Move an occlusion point, placed again on the current reference image of its pose
 
-        >>> api_client.patch_occlusion_mask(mask_id=1, mask="(0.1,0.2,0.9,0.3)")
+        >>> api_client.patch_occlusion_mask(mask_id=1, x=0.42, y=0.6)
         """
-        payload = {"mask": mask}
+        payload = {"x": x, "y": y}
 
         return requests.patch(
             urljoin(self._route_prefix, ClientRoute.OCCLUSION_MASKS_BY_ID.format(mask_id=mask_id)),

@@ -83,7 +83,10 @@ class OcclusionMask(SQLModel, table=True):
     __tablename__ = "occlusion_masks"
     id: int = Field(default=None, primary_key=True)
     pose_id: int = Field(..., foreign_key="poses.id", ondelete="CASCADE", nullable=False)
-    mask: str = Field(..., min_length=2, max_length=255, nullable=False)
+    # A point on the source of a recurring false positive, on the reference image the point was placed on
+    x: float = Field(..., nullable=False)
+    y: float = Field(..., nullable=False)
+    reference_image: str = Field(..., nullable=False)
     created_at: datetime = Field(default_factory=utcnow, nullable=False)
 
 

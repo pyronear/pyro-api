@@ -18,7 +18,7 @@ from app.core.time import utcnow
 from app.crud import AlertCRUD, CameraCRUD, DetectionCRUD
 from app.crud.crud_pose import PoseCRUD
 from app.db import get_session
-from app.models import AlertSequence, Camera, Detection, Pose, Role, Sequence, UserRole
+from app.models import AlertSequence, Camera, Detection, OcclusionMask, Pose, Role, Sequence, UserRole
 from app.schemas.cameras import (
     CameraAngleOfView,
     CameraCreate,
@@ -265,6 +265,13 @@ async def delete_camera(
         references: Any = select(Pose.reference_image).where(
             Pose.camera_id == camera_id, cast(Any, Pose.reference_image).is_not(None)
         )
+        # Occlusion masks keep the reference image their point was placed on, after the pose's reference changed
+        mask_references: Any = (
+            select(OcclusionMask.reference_image)
+            .join(Pose, cast(Any, Pose.id == OcclusionMask.pose_id))
+            .where(Pose.camera_id == camera_id)
+            .distinct()
+        )
         frames: Any = select(
             Detection.bucket_key,
             Detection.crop_bucket_key,
@@ -273,6 +280,7 @@ async def delete_camera(
         ).where(Detection.camera_id == camera_id)
         bucket_keys.extend((await session.exec(images)).all())
         bucket_keys.extend(key for key in (await session.exec(references)).all() if key not in bucket_keys)
+        bucket_keys.extend((await session.exec(mask_references)).all())
         for detection_keys in (await session.exec(frames)).all():
             bucket_keys.extend(key for key in detection_keys if key)
         # The database deletes its poses, sequences and detections, their occlusion masks and alert links

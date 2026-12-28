@@ -862,3 +862,37 @@ async def test_replaced_reference_is_kept_while_shifts_cite_it(
     response = await async_client.delete(f"/detections/{detection.json()['id']}", headers=admin_auth)
     assert response.status_code == 200, response.text
     assert not _stored(org, old)
+
+
+@pytest.mark.asyncio
+async def test_replaced_reference_is_kept_while_occlusion_points_cite_it(
+    async_client: AsyncClient,
+    camera_session: AsyncSession,
+    pose_session: AsyncSession,
+    mock_img: bytes,
+):
+    """Points placed on a reference stay checkable after a calibration: the old image is kept while cited"""
+    cam = pytest.camera_table[0]
+    org = cam["organization_id"]
+    cam_auth = pytest.get_token(cam["id"], ["camera"], org)
+    admin = pytest.user_table[0]
+    admin_auth = pytest.get_token(admin["id"], admin["role"].split(), admin["organization_id"])
+
+    old = (
+        await async_client.patch("/poses/1/image", files={"file": ("a.jpg", mock_img, "image/jpeg")}, headers=cam_auth)
+    ).json()["reference_image"]
+    mask = await async_client.post("/occlusion_masks", json={"pose_id": 1, "x": 0.5, "y": 0.4}, headers=admin_auth)
+    assert mask.status_code == 201, mask.text
+    assert mask.json()["reference_image"] == old
+    await async_client.patch(
+        "/poses/1/reference_image", files={"file": ("ref.jpg", mock_img + b"ref", "image/jpeg")}, headers=admin_auth
+    )
+    await async_client.patch(
+        "/poses/1/image", files={"file": ("b.jpg", mock_img + b"next", "image/jpeg")}, headers=cam_auth
+    )
+    # Neither the pose image nor its reference any more, but a point was placed on it
+    assert _stored(org, old)
+
+    response = await async_client.delete(f"/occlusion_masks/{mask.json()['id']}", headers=admin_auth)
+    assert response.status_code == 200, response.text
+    assert not _stored(org, old)
