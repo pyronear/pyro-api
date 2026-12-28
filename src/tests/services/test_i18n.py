@@ -14,6 +14,10 @@ DT = datetime(2026, 7, 10, 12, 0, 0)  # naive UTC, as stored in the DB
         (43.3, 5.4, "Un feu a été détecté !", "2026-07-10 14:00:00"),
         # Santiago, Chile -> Spanish, UTC-4 in July
         (-33.45, -70.66, "¡Se ha detectado un incendio!", "2026-07-10 08:00:00"),
+        # Florence, Italy -> Italian, UTC+2 in July
+        (43.77, 11.25, "È stato rilevato un incendio!", "2026-07-10 14:00:00"),
+        # San Marino, enclave with its own timezone -> Italian
+        (43.94, 12.45, "È stato rilevato un incendio!", "2026-07-10 14:00:00"),
         # New York, USA -> English fallback, UTC-4 in July
         (40.7, -74.0, "A fire has been detected!", "2026-07-10 08:00:00"),
         # Middle of the ocean -> Etc/GMT+9 (UTC-9), no country -> English
