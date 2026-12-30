@@ -3,6 +3,7 @@
 # This program is licensed under the Apache License 2.0.
 # See LICENSE or go to <https://www.apache.org/licenses/LICENSE-2.0> for full license details.
 
+import re
 from typing import Any, List, Union, cast
 
 from sqlalchemy import desc, func
@@ -12,8 +13,8 @@ from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from app.crud.base import BaseCRUD
-from app.models import Camera, Detection
-from app.schemas.detections import EMPTY_BBOXES, DetectionCreate, DetectionSequence
+from app.models import Camera, Detection, Sequence
+from app.schemas.detections import BOX_PATTERN, EMPTY_BBOXES, DetectionCreate, DetectionSequence
 
 __all__ = ["DetectionCRUD"]
 
@@ -162,3 +163,48 @@ class DetectionCRUD(BaseCRUD[Detection, DetectionCreate, DetectionSequence]):
         )
         result = await self.session.exec(stmt)
         return list(result.all())
+
+    async def resolve_others_bboxes(self, detections: List[Detection]) -> dict[int, Union[str, None]]:
+        """Compute ``others_bboxes`` at read time from sibling detections in validated sequences.
+
+        For each detection, returns the serialized list of bboxes from other validated sequences
+        on the same frame (matching ``bucket_key``, ``camera_id``, and ``pose_id``), or ``None``
+        when no such sibling exists. Siblings whose sequence is unvalidated (rejected on the
+        device, rejected by the temporal API, or still pending), unassigned siblings, and
+        continuity rows (empty bbox) are excluded.
+        """
+        if not detections:
+            return {}
+        bucket_keys = list({det.bucket_key for det in detections})
+        stmt: Any = select_sa(
+            cast(Any, Detection.id),
+            cast(Any, Detection.camera_id),
+            cast(Any, Detection.pose_id),
+            cast(Any, Detection.sequence_id),
+            cast(Any, Detection.bucket_key),
+            cast(Any, Detection.bbox),
+        )
+        stmt = (
+            stmt
+            .join(Sequence, cast(Any, Detection.sequence_id) == Sequence.id)
+            .where(cast(Any, Detection.bucket_key).in_(bucket_keys))
+            .where(cast(Any, Sequence.is_validated).is_(True))
+            .where(cast(Any, Detection.bbox) != EMPTY_BBOXES)
+            .order_by(cast(Any, Detection.id))
+        )
+        rows = (await self.session.exec(stmt)).all()
+
+        by_frame: dict[tuple[str, int, int], list[tuple[int, int, str]]] = {}
+        for sib_id, cam_id, pose_id, seq_id, bucket_key, bbox in rows:
+            by_frame.setdefault((bucket_key, cam_id, pose_id), []).append((sib_id, seq_id, bbox))
+
+        resolved: dict[int, Union[str, None]] = {}
+        for det in detections:
+            siblings = by_frame.get((det.bucket_key, det.camera_id, det.pose_id), ())
+            other_boxes: list[str] = []
+            for sib_id, sib_seq_id, sib_bbox in siblings:
+                if sib_id == det.id or sib_seq_id == det.sequence_id:
+                    continue
+                other_boxes.extend(match.group(0) for match in re.finditer(BOX_PATTERN, sib_bbox))
+            resolved[det.id] = f"[{','.join(other_boxes)}]" if other_boxes else None
+        return resolved

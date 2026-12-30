@@ -199,9 +199,11 @@ async def fetch_sequence_detections(
     fetched = await fetch_detection_page(
         response, session, detections, sequence_id, limit=limit, offset=offset, desc=desc, sampling=sampling
     )
+    others_by_id = await detections.resolve_others_bboxes(fetched)
     return [
         DetectionWithUrl(
-            **elt.model_dump(),
+            **elt.model_dump(exclude={"others_bboxes"}),
+            others_bboxes=others_by_id[elt.id],
             url=bucket.get_public_url(elt.bucket_key, verify_exists=False),
             crop_url=(
                 bucket.get_public_url(elt.crop_bucket_key, verify_exists=False)

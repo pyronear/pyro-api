@@ -41,6 +41,7 @@ from app.models import (
     Camera,
     Sequence,
 )
+from app.schemas.detections import DetectionRead
 from app.services.i18n import build_alert_message
 from app.services.risk import risk_service
 from app.services.slack import slack_client
@@ -161,10 +162,12 @@ async def _notify_for_sequence(sequence_id: int, organization_id: int, alert_id:
             if camera is None or det is None:
                 return
             org = await OrganizationCRUD(session).get(organization_id)
+            others_by_id = await detections.resolve_others_bboxes([det])
+            webhook_det = DetectionRead(**det.model_dump(exclude={"others_bboxes"}), others_bboxes=others_by_id[det.id])
 
             for webhook in await WebhookCRUD(session).fetch_all():
                 try:
-                    await dispatch_webhook(webhook.url, det)
+                    await dispatch_webhook(webhook.url, webhook_det)
                 except Exception as exc:  # ruff:ignore[blind-except] - best-effort: never let a webhook failure block the rest
                     logger.warning("Webhook dispatch to %s failed for sequence %s (%s)", webhook.url, sequence_id, exc)
 
