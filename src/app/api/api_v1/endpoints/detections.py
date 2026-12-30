@@ -944,17 +944,16 @@ async def get_detection(
     cameras: CameraCRUD = Depends(get_camera_crud),
     detections: DetectionCRUD = Depends(get_detection_crud),
     token_payload: TokenPayload = Security(get_jwt, scopes=[UserRole.ADMIN, UserRole.AGENT, UserRole.USER]),
-) -> Detection:
+) -> DetectionRead:
     telemetry_client.capture(token_payload.sub, event="detections-get", properties={"detection_id": detection_id})
     detection = cast(Detection, await detections.get(detection_id, strict=True))
 
-    if token_payload.is_admin:
-        return detection
-
-    camera = cast(Camera, await cameras.get(detection.camera_id, strict=True))
-    if token_payload.organization_id != camera.organization_id:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access forbidden.")
-    return DetectionRead(**detection.model_dump())
+    if not token_payload.is_admin:
+        camera = cast(Camera, await cameras.get(detection.camera_id, strict=True))
+        if token_payload.organization_id != camera.organization_id:
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access forbidden.")
+    others_by_id = await detections.resolve_others_bboxes([detection])
+    return DetectionRead(**detection.model_dump(exclude={"others_bboxes"}), others_bboxes=others_by_id[detection.id])
 
 
 @router.get("/{detection_id}/url", status_code=200)
@@ -992,13 +991,15 @@ async def fetch_detections(
     token_payload: TokenPayload = Security(get_jwt, scopes=[UserRole.ADMIN, UserRole.AGENT, UserRole.USER]),
 ) -> List[DetectionRead]:
     telemetry_client.capture(token_payload.sub, event="detections-fetch")
+    fetched = await detections.fetch_page(
+        organization_id=None if token_payload.is_admin else token_payload.organization_id,
+        limit=limit,
+        offset=offset,
+    )
+    others_by_id = await detections.resolve_others_bboxes(fetched)
     return [
-        DetectionRead(**elt.model_dump())
-        for elt in await detections.fetch_page(
-            organization_id=None if token_payload.is_admin else token_payload.organization_id,
-            limit=limit,
-            offset=offset,
-        )
+        DetectionRead(**elt.model_dump(exclude={"others_bboxes"}), others_bboxes=others_by_id[elt.id])
+        for elt in fetched
     ]
 
 

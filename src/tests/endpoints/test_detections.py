@@ -40,6 +40,7 @@ from app.crud import AlertCRUD, CameraCRUD, DetectionCRUD, OrganizationCRUD, Pos
 from app.db import session_factory
 from app.models import (
     TEMPORAL_SCORE_SOURCE_ENGINE,
+    WINDOW_EXHAUSTED,
     Alert,
     AlertSequence,
     AnnotationType,
@@ -3059,3 +3060,265 @@ async def test_create_detection_rejects_invalid_camera_shift(
         headers=auth,
     )
     assert response.status_code == 422, response.text
+
+
+@pytest.mark.asyncio
+async def test_others_bboxes_filters_device_and_api_rejected_siblings(
+    async_client: AsyncClient, detection_session: AsyncSession
+):
+    """others_bboxes only exposes siblings from validated sequences across all read endpoints."""
+    now = utcnow()
+    cam_id = pytest.camera_table[0]["id"]
+    pose_id = pytest.pose_table[0]["id"]
+    bucket_key = "1-20260501120000-siblings.jpg"
+
+    seq_primary = Sequence(
+        camera_id=cam_id,
+        pose_id=pose_id,
+        camera_azimuth=10.0,
+        sequence_azimuth=10.0,
+        started_at=now,
+        last_seen_at=now,
+        is_validated=True,
+    )
+    seq_validated_sibling = Sequence(
+        camera_id=cam_id,
+        pose_id=pose_id,
+        camera_azimuth=10.0,
+        started_at=now,
+        last_seen_at=now,
+        is_validated=True,
+    )
+    seq_device_rejected = Sequence(
+        camera_id=cam_id,
+        pose_id=pose_id,
+        camera_azimuth=10.0,
+        started_at=now,
+        last_seen_at=now,
+        is_validated=False,
+        temporal_model_score=0.1,
+        temporal_api_version=TEMPORAL_SCORE_SOURCE_ENGINE,
+        validation_status=None,
+    )
+    seq_api_rejected = Sequence(
+        camera_id=cam_id,
+        pose_id=pose_id,
+        camera_azimuth=10.0,
+        started_at=now,
+        last_seen_at=now,
+        is_validated=False,
+        temporal_model_score=0.1,
+        temporal_api_version="1.4.0",
+        validation_status=WINDOW_EXHAUSTED,
+    )
+    seq_continuity = Sequence(
+        camera_id=cam_id,
+        pose_id=pose_id,
+        camera_azimuth=10.0,
+        started_at=now,
+        last_seen_at=now,
+        is_validated=True,
+    )
+    detection_session.add_all([
+        seq_primary,
+        seq_validated_sibling,
+        seq_device_rejected,
+        seq_api_rejected,
+        seq_continuity,
+    ])
+    await detection_session.commit()
+    for seq in (seq_primary, seq_validated_sibling, seq_device_rejected, seq_api_rejected, seq_continuity):
+        await detection_session.refresh(seq)
+
+    box_primary = "(0.1,0.1,0.2,0.2,0.9)"
+    box_valid_sib = "(0.3,0.3,0.4,0.4,0.8)"
+    box_device_rej = "(0.5,0.5,0.6,0.6,0.7)"
+    box_api_rej = "(0.7,0.7,0.8,0.8,0.6)"
+    box_unassigned = "(0.8,0.1,0.9,0.2,0.5)"
+    stale_others = f"[{box_valid_sib},{box_device_rej},{box_api_rej},{box_unassigned}]"
+
+    det_primary = Detection(
+        camera_id=cam_id,
+        pose_id=pose_id,
+        sequence_id=seq_primary.id,
+        bucket_key=bucket_key,
+        bbox=f"[{box_primary}]",
+        others_bboxes=stale_others,
+        created_at=now,
+        recorded_at=now,
+    )
+    det_valid_sib = Detection(
+        camera_id=cam_id,
+        pose_id=pose_id,
+        sequence_id=seq_validated_sibling.id,
+        bucket_key=bucket_key,
+        bbox=f"[{box_valid_sib}]",
+        others_bboxes=f"[{box_primary}]",
+        created_at=now,
+        recorded_at=now,
+    )
+    det_device_rej = Detection(
+        camera_id=cam_id,
+        pose_id=pose_id,
+        sequence_id=seq_device_rejected.id,
+        bucket_key=bucket_key,
+        bbox=f"[{box_device_rej}]",
+        others_bboxes=f"[{box_primary}]",
+        created_at=now,
+        recorded_at=now,
+    )
+    det_api_rej = Detection(
+        camera_id=cam_id,
+        pose_id=pose_id,
+        sequence_id=seq_api_rejected.id,
+        bucket_key=bucket_key,
+        bbox=f"[{box_api_rej}]",
+        others_bboxes=f"[{box_primary}]",
+        created_at=now,
+        recorded_at=now,
+    )
+    det_unassigned = Detection(
+        camera_id=cam_id,
+        pose_id=pose_id,
+        sequence_id=None,
+        bucket_key=bucket_key,
+        bbox=f"[{box_unassigned}]",
+        others_bboxes=f"[{box_primary}]",
+        created_at=now,
+        recorded_at=now,
+    )
+    det_continuity = Detection(
+        camera_id=cam_id,
+        pose_id=pose_id,
+        sequence_id=seq_continuity.id,
+        bucket_key=bucket_key,
+        bbox="[]",
+        others_bboxes=None,
+        created_at=now,
+        recorded_at=now,
+    )
+    detection_session.add_all([
+        det_primary,
+        det_valid_sib,
+        det_device_rej,
+        det_api_rej,
+        det_unassigned,
+        det_continuity,
+    ])
+    await detection_session.commit()
+    await detection_session.refresh(det_primary)
+
+    admin_auth = pytest.get_token(
+        pytest.user_table[0]["id"],
+        pytest.user_table[0]["role"].split(),
+        pytest.user_table[0]["organization_id"],
+    )
+    agent_auth = pytest.get_token(
+        pytest.user_table[1]["id"],
+        pytest.user_table[1]["role"].split(),
+        pytest.user_table[1]["organization_id"],
+    )
+
+    # Only the validated sibling's box is returned across all read endpoints.
+    seq_resp = await async_client.get(f"/sequences/{seq_primary.id}/detections", headers=agent_auth)
+    assert seq_resp.status_code == 200, seq_resp.text
+    assert seq_resp.json()[0]["others_bboxes"] == f"[{box_valid_sib}]"
+
+    for auth in (admin_auth, agent_auth):
+        det_resp = await async_client.get(f"/detections/{det_primary.id}", headers=auth)
+        assert det_resp.status_code == 200, det_resp.text
+        assert det_resp.json()["others_bboxes"] == f"[{box_valid_sib}]"
+
+    list_resp = await async_client.get("/detections", headers=agent_auth)
+    assert list_resp.status_code == 200, list_resp.text
+    by_id = {row["id"]: row for row in list_resp.json()}
+    assert by_id[det_primary.id]["others_bboxes"] == f"[{box_valid_sib}]"
+
+    # When no sibling sequence is validated, others_bboxes becomes None dynamically.
+    seq_validated_sibling.is_validated = False
+    detection_session.add(seq_validated_sibling)
+    await detection_session.commit()
+
+    seq_resp = await async_client.get(f"/sequences/{seq_primary.id}/detections", headers=agent_auth)
+    assert seq_resp.status_code == 200, seq_resp.text
+    assert seq_resp.json()[0]["others_bboxes"] is None
+
+    # When the device-scored sibling later passes validation, its box appears without backfilling.
+    seq_device_rejected.is_validated = True
+    detection_session.add(seq_device_rejected)
+    await detection_session.commit()
+
+    seq_resp = await async_client.get(f"/sequences/{seq_primary.id}/detections", headers=agent_auth)
+    assert seq_resp.status_code == 200, seq_resp.text
+    assert seq_resp.json()[0]["others_bboxes"] == f"[{box_device_rej}]"
+
+
+@pytest.mark.asyncio
+async def test_others_bboxes_excludes_rejected_siblings_in_webhook(detection_session: AsyncSession, monkeypatch):
+    """Webhook payloads filter others_bboxes to validated siblings only."""
+    now = utcnow()
+    cam_id = pytest.camera_table[0]["id"]
+    pose_id = pytest.pose_table[0]["id"]
+    bucket_key = "1-20260501120001-webhook-siblings.jpg"
+
+    seq_primary = Sequence(
+        camera_id=cam_id,
+        pose_id=pose_id,
+        camera_azimuth=10.0,
+        sequence_azimuth=10.0,
+        started_at=now,
+        last_seen_at=now,
+        is_validated=True,
+    )
+    seq_rejected = Sequence(
+        camera_id=cam_id,
+        pose_id=pose_id,
+        camera_azimuth=10.0,
+        started_at=now,
+        last_seen_at=now,
+        is_validated=False,
+        temporal_model_score=0.1,
+        temporal_api_version=TEMPORAL_SCORE_SOURCE_ENGINE,
+    )
+    detection_session.add_all([seq_primary, seq_rejected])
+    await detection_session.commit()
+    await detection_session.refresh(seq_primary)
+    await detection_session.refresh(seq_rejected)
+
+    box_primary = "(0.1,0.1,0.2,0.2,0.9)"
+    box_rejected = "(0.5,0.5,0.6,0.6,0.7)"
+    detection_session.add_all([
+        Detection(
+            camera_id=cam_id,
+            pose_id=pose_id,
+            sequence_id=seq_primary.id,
+            bucket_key=bucket_key,
+            bbox=f"[{box_primary}]",
+            others_bboxes=f"[{box_rejected}]",
+            created_at=now,
+            recorded_at=now,
+        ),
+        Detection(
+            camera_id=cam_id,
+            pose_id=pose_id,
+            sequence_id=seq_rejected.id,
+            bucket_key=bucket_key,
+            bbox=f"[{box_rejected}]",
+            others_bboxes=f"[{box_primary}]",
+            created_at=now,
+            recorded_at=now,
+        ),
+        Webhook(url="http://example.com/webhook-others-bboxes"),
+    ])
+    await detection_session.commit()
+
+    dispatched: List[Detection] = []
+    monkeypatch.setattr(
+        validation_service,
+        "dispatch_webhook",
+        AsyncMock(side_effect=lambda _url, det: dispatched.append(det)),
+    )
+    await validation_service._notify_for_sequence(seq_primary.id, pytest.camera_table[0]["organization_id"], None)
+
+    assert len(dispatched) == 1
+    assert dispatched[0].others_bboxes is None
