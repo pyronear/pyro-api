@@ -105,6 +105,9 @@ class Settings(BaseSettings):
     SEQUENCE_CONTINUITY_SECONDS: int = int(os.environ.get("SEQUENCE_CONTINUITY_SECONDS") or 2 * 60)
     # Max gap (relative image coords) between two bboxes still considered the same smoke plume.
     SEQUENCE_BBOX_TOLERANCE: float = float(os.environ.get("SEQUENCE_BBOX_TOLERANCE") or 0.05)
+    # Max area ratio between a sequence's last real bbox and a new bbox before tolerated
+    # edge contact is disallowed (a positive intersection is required above this ratio).
+    SEQUENCE_BBOX_MAX_AREA_RATIO: float = float(os.environ.get("SEQUENCE_BBOX_MAX_AREA_RATIO") or 20.0)
     TRIANGULATION_RELAXATION_SECONDS: int = int(os.environ.get("TRIANGULATION_RELAXATION_SECONDS") or 30 * 60)
     # Cameras closer than this share an apex: their cone intersection cannot localize smoke.
     TRIANGULATION_MIN_APEX_DISTANCE_KM: float = float(os.environ.get("TRIANGULATION_MIN_APEX_DISTANCE_KM") or 0.1)
@@ -115,6 +118,8 @@ class Settings(BaseSettings):
         for name in ("SEQUENCE_RELAXATION_SECONDS", "SEQUENCE_MIN_INTERVAL_SECONDS", "SEQUENCE_CONTINUITY_SECONDS"):
             if getattr(self, name) <= 0:
                 raise ValueError(f"{name} must be > 0")
+        if self.SEQUENCE_BBOX_MAX_AREA_RATIO < 1.0:
+            raise ValueError("SEQUENCE_BBOX_MAX_AREA_RATIO must be >= 1")
         # Not a hard error: the windows are not monotonic by design, but continuity frames
         # attaching past the matchable window is almost certainly a misconfiguration.
         if self.SEQUENCE_CONTINUITY_SECONDS > self.SEQUENCE_RELAXATION_SECONDS:

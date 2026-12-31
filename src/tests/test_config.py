@@ -49,3 +49,8 @@ def test_settings_accept_valid_sequence_windows(caplog):
     with caplog.at_level(logging.WARNING, logger="uvicorn.error"):
         Settings(SEQUENCE_CONTINUITY_SECONDS=120, SEQUENCE_RELAXATION_SECONDS=7200)
     assert "continuity frames" not in caplog.text
+
+
+def test_settings_reject_invalid_bbox_max_area_ratio():
+    with pytest.raises(ValidationError, match="SEQUENCE_BBOX_MAX_AREA_RATIO must be >= 1"):
+        Settings(SEQUENCE_BBOX_MAX_AREA_RATIO=0.5)
