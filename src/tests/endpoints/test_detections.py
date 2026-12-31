@@ -22,6 +22,7 @@ from app.api.api_v1.endpoints.detections import (
     _best_matching_sequence,
     _build_links_for_group,
     _build_overlap_records,
+    _exceeds_area_ratio,
     _fetch_alert_mapping,
     _filter_candidate_alert_ids,
     _get_camera_by_id,
@@ -614,35 +615,47 @@ FIRE_A_BBOX = (0.308, 0.524, 0.318, 0.538, 0.21)
     [
         # #662: the giant bbox only touches fire A's box (most recent) and covers fire B's
         ([("A", FIRE_A_BBOX), ("B", (0.48, 0.2, 0.6, 0.5, 0.6))], GIANT_BBOX, "B"),
-        # Same, with fire B's box just outside the giant one: IoU is 0 for both, the distance decides
-        ([("A", FIRE_A_BBOX), ("B", (0.5, 0.03, 0.56, 0.065, 0.6))], GIANT_BBOX, "B"),
+        # #739: the giant bbox alone cannot anchor-jump onto fire A through edge contact (~1000x area ratio)
+        ([("A", FIRE_A_BBOX)], GIANT_BBOX, None),
+        # #739: reverse size ratio (tiny box touching a giant box's edge) also requires real intersection
+        ([("B", GIANT_BBOX)], FIRE_A_BBOX, None),
+        # #739: neither candidate intersects the giant bbox and both exceed the area ratio guard
+        ([("A", FIRE_A_BBOX), ("B", (0.5, 0.03, 0.56, 0.065, 0.6))], GIANT_BBOX, None),
         # Once fire B holds the giant bbox, fire A's own box still goes back to fire A
         ([("B", GIANT_BBOX), ("A", FIRE_A_BBOX)], FIRE_A_BBOX, "A"),
-        # ...and so does a drifting fire A box inside the giant one
+        # ...and so does a drifting fire A box inside the giant one when it still intersects fire A
         ([("B", GIANT_BBOX), ("A", (0.5, 0.4, 0.6, 0.5, 0.6))], (0.51, 0.41, 0.61, 0.51, 0.6), "A"),
-        # ...and a fire A box partly inside the giant one, near fire A's last box
-        ([("B", GIANT_BBOX), ("A", FIRE_A_BBOX)], (0.33, 0.5, 0.35, 0.53, 0.6), "A"),
-        # A small smoke next to its own last box, within tolerance only, inside the giant box
-        ([("B", GIANT_BBOX), ("A", (0.4, 0.4, 0.41, 0.41, 0.6))], (0.43, 0.4, 0.44, 0.41, 0.6), "A"),
-        ([("A", (0.33, 0.3, 0.34, 0.31, 0.6)), ("B", GIANT_BBOX)], (0.345, 0.3, 0.355, 0.31, 0.6), "A"),
+        # #739: under competition, positive intersection is required (edge contact is rejected)
+        ([("B", GIANT_BBOX), ("A", FIRE_A_BBOX)], (0.33, 0.5, 0.35, 0.53, 0.6), "B"),
+        ([("B", GIANT_BBOX), ("A", (0.4, 0.4, 0.41, 0.41, 0.6))], (0.43, 0.4, 0.44, 0.41, 0.6), "B"),
+        ([("A", (0.33, 0.3, 0.34, 0.31, 0.6)), ("B", GIANT_BBOX)], (0.345, 0.3, 0.355, 0.31, 0.6), "B"),
         # A small smoke that suddenly covers its plume: the new box contains its last box
         ([("A", (0.4, 0.4, 0.42, 0.42, 0.6)), ("B", (0.47, 0.25, 0.55, 0.4, 0.6))], (0.38, 0.25, 0.46, 0.42, 0.6), "A"),
-        # Known limit: a plume fading back to a small box 0.05 from a neighbour of that size goes to
-        # the neighbour (first-match gave it to the plume, the most recent sequence)
-        ([("A", (0.4, 0.1, 0.6, 0.5, 0.6)), ("B", (0.53, 0.46, 0.56, 0.5, 0.6))], (0.48, 0.44, 0.52, 0.5, 0.6), "B"),
+        # #739: a plume fading back to a small box inside it beats a non-intersecting neighbour
+        ([("A", (0.4, 0.1, 0.6, 0.5, 0.6)), ("B", (0.53, 0.46, 0.56, 0.5, 0.6))], (0.48, 0.44, 0.52, 0.5, 0.6), "A"),
+        # Lone plume fading back to a small box inside it still matches despite >20x area ratio
+        ([("A", (0.4, 0.1, 0.6, 0.5, 0.6))], (0.48, 0.44, 0.52, 0.5, 0.6), "A"),
         # Both intersect: the better match wins over the most recent
         ([("A", (0.1, 0.1, 0.3, 0.3, 0.6)), ("B", (0.2, 0.1, 0.4, 0.3, 0.6))], (0.25, 0.1, 0.35, 0.3, 0.6), "B"),
-        # A sliver of intersection does not beat a close box matched through the tolerance gap
-        ([("O", (0.0, 0.0, 0.461, 0.401, 0.6)), ("A", (0.4, 0.4, 0.45, 0.45, 0.6))], (0.46, 0.4, 0.51, 0.45, 0.6), "A"),
+        # Under competition, positive intersection wins over a tolerance-only neighbour
+        ([("O", (0.0, 0.0, 0.461, 0.401, 0.6)), ("A", (0.4, 0.4, 0.45, 0.45, 0.6))], (0.46, 0.4, 0.51, 0.45, 0.6), "O"),
         # Two boxes of one frame: A was just matched to the first one (and became the most recent),
         # the second one, next to it within tolerance, still goes to its own sequence
         ([("A", (0.1, 0.1, 0.2, 0.2, 0.6)), ("B", (0.22, 0.1, 0.32, 0.2, 0.6))], (0.22, 0.1, 0.32, 0.2, 0.6), "B"),
         # A box the size of B's, shifted by 0.06, goes to B even inside A's large box (first-match gave A)
         ([("A", (0.4, 0.1, 0.7, 0.5, 0.6)), ("B", (0.66, 0.4, 0.74, 0.48, 0.6))], (0.6, 0.4, 0.68, 0.48, 0.6), "B"),
-        # Matched only through the tolerance gap: still matched
+        # Matched only through the tolerance gap: still matched when it is the sole candidate
         ([("A", (0.1, 0.1, 0.2, 0.2, 0.6))], (0.22, 0.1, 0.32, 0.2, 0.6), "A"),
-        # Exact tie: the most recent sequence keeps the box, as with first-match
-        ([("A", (0.1, 0.1, 0.2, 0.2, 0.6)), ("B", (0.1, 0.1, 0.2, 0.2, 0.6))], (0.22, 0.1, 0.32, 0.2, 0.6), "A"),
+        # Distant second sequence on the pose does not compete: tolerance still applies for A
+        (
+            [("A", (0.1, 0.1, 0.2, 0.2, 0.6)), ("B", (0.8, 0.8, 0.9, 0.9, 0.6))],
+            (0.22, 0.1, 0.32, 0.2, 0.6),
+            "A",
+        ),
+        # #739: two competing sequences matched only through the tolerance gap return None
+        ([("A", (0.1, 0.1, 0.2, 0.2, 0.6)), ("B", (0.1, 0.1, 0.2, 0.2, 0.6))], (0.22, 0.1, 0.32, 0.2, 0.6), None),
+        # Exact tie with positive intersection: the most recent sequence keeps the box
+        ([("A", (0.1, 0.1, 0.3, 0.3, 0.6)), ("B", (0.1, 0.1, 0.3, 0.3, 0.6))], (0.15, 0.1, 0.35, 0.3, 0.6), "A"),
         # Nothing within tolerance
         ([("A", (0.1, 0.1, 0.2, 0.2, 0.6))], (0.5, 0.5, 0.6, 0.6, 0.6), None),
     ],
@@ -655,6 +668,39 @@ def test_best_matching_sequence(candidates, det_bbox, expected):
     }
     matched = _best_matching_sequence([(sequences[name], bbox) for name, bbox in candidates], det_bbox)
     assert matched is (sequences[expected] if expected else None)
+
+
+@pytest.mark.parametrize(
+    ("left", "right", "max_ratio", "expected"),
+    [
+        # Identical areas never exceed the ratio
+        ((0.1, 0.1, 0.2, 0.2, 0.9), (0.3, 0.3, 0.4, 0.4, 0.9), 20.0, False),
+        # Exactly at the ratio boundary is allowed
+        ((0.0, 0.0, 0.1, 0.1, 0.9), (0.0, 0.0, 0.4, 0.5, 0.9), 20.0, False),
+        # Above the ratio (growth) exceeds
+        ((0.0, 0.0, 0.1, 0.1, 0.9), (0.0, 0.0, 0.5, 0.5, 0.9), 20.0, True),
+        # Below 1/N (shrinkage) exceeds
+        ((0.0, 0.0, 0.5, 0.5, 0.9), (0.0, 0.0, 0.1, 0.1, 0.9), 20.0, True),
+        # Zero-area stored box vs real box exceeds
+        ((0.1, 0.1, 0.1, 0.3, 0.9), (0.1, 0.1, 0.3, 0.3, 0.9), 20.0, True),
+    ],
+)
+def test_exceeds_area_ratio(left, right, max_ratio, expected):
+    assert _exceeds_area_ratio(left, right, max_ratio) is expected
+
+
+def test_best_matching_sequence_respects_area_ratio_setting(monkeypatch):
+    now = utcnow()
+    seq = Sequence(id=1, camera_id=1, pose_id=1, camera_azimuth=0.0, started_at=now, last_seen_at=now)
+    # 9x area ratio, separated by a 0.01 gap (within tolerance)
+    small = (0.1, 0.1, 0.2, 0.2, 0.6)
+    large = (0.21, 0.1, 0.51, 0.4, 0.6)
+
+    monkeypatch.setattr(settings, "SEQUENCE_BBOX_MAX_AREA_RATIO", 10.0)
+    assert _best_matching_sequence([(seq, small)], large) is seq
+
+    monkeypatch.setattr(settings, "SEQUENCE_BBOX_MAX_AREA_RATIO", 5.0)
+    assert _best_matching_sequence([(seq, small)], large) is None
 
 
 @pytest.mark.asyncio

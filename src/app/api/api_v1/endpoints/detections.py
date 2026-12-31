@@ -133,16 +133,49 @@ def _bbox_match_score(
     return iou - center_gap2 / diagonal2 if diagonal2 > 0 else iou
 
 
+def _bbox_area(bbox: Tuple[float, float, float, float, float]) -> float:
+    x_min, y_min, x_max, y_max, _ = bbox
+    return max(0.0, x_max - x_min) * max(0.0, y_max - y_min)
+
+
+def _exceeds_area_ratio(
+    left: Tuple[float, float, float, float, float],
+    right: Tuple[float, float, float, float, float],
+    max_ratio: float,
+) -> bool:
+    left_area = _bbox_area(left)
+    right_area = _bbox_area(right)
+    if left_area <= 0.0 or right_area <= 0.0:
+        return left_area != right_area
+    return right_area > left_area * max_ratio or left_area > right_area * max_ratio
+
+
 def _best_matching_sequence(
     candidates: List[Tuple[Sequence, Tuple[float, float, float, float, float]]],
     det_bbox: Tuple[float, float, float, float, float],
 ) -> Optional[Sequence]:
     # Among the candidates within tolerance (most recent first), the one whose last real bbox
     # matches best. Best match, not first match: see #662.
-    best: Optional[Tuple[Sequence, float]] = None
+    # Anchor-jump guards (#739):
+    # - Size ratio: if the area ratio between the last real bbox and the new bbox exceeds
+    #   SEQUENCE_BBOX_MAX_AREA_RATIO, require a positive intersection instead of edge contact.
+    # - Competition: when several sequences match within tolerance, require a positive
+    #   intersection and keep SEQUENCE_BBOX_TOLERANCE for the single-candidate case only.
+    eligible: List[Tuple[Sequence, Tuple[float, float, float, float, float], bool]] = []
     for seq, seq_bbox in candidates:
-        if not _bboxes_overlap(seq_bbox, det_bbox, settings.SEQUENCE_BBOX_TOLERANCE):
-            continue
+        has_intersection = _bboxes_overlap(seq_bbox, det_bbox, 0.0)
+        if not has_intersection:
+            if _exceeds_area_ratio(seq_bbox, det_bbox, settings.SEQUENCE_BBOX_MAX_AREA_RATIO):
+                continue
+            if not _bboxes_overlap(seq_bbox, det_bbox, settings.SEQUENCE_BBOX_TOLERANCE):
+                continue
+        eligible.append((seq, seq_bbox, has_intersection))
+
+    if len(eligible) > 1:
+        eligible = [(seq, seq_bbox, has_inter) for seq, seq_bbox, has_inter in eligible if has_inter]
+
+    best: Optional[Tuple[Sequence, float]] = None
+    for seq, seq_bbox, _ in eligible:
         score = _bbox_match_score(seq_bbox, det_bbox)
         # Strict: on an exact tie the most recent sequence keeps the box, as first-match did
         if best is None or score > best[1]:
